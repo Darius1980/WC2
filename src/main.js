@@ -320,7 +320,7 @@ function drawMini() {
   const D = mini.im.data;
   for (let i = 0; i < N * N; i++) {
     const v = s.vis[i], w = s.terr[i] === 1, t = s.wood[i] > 0, o = i * 4;
-    if (!v) { const m = w ? 0.68 : s.terr[i] === 2 ? 0.7 : t ? 0.84 : 1, e = ((i % N) + ((i / N) | 0)) % 2 ? 1 : 0.965; D[o] = (w ? 176 : 190) * m * e; D[o + 1] = (w ? 172 : 160) * m * e; D[o + 2] = (w ? 160 : 110) * m * e; D[o + 3] = 255; }   // sin explorar: pergamino con el trazo del terreno
+    if (!v) { const e = ((i % N) + ((i / N) | 0)) % 2 ? 1 : 0.965; D[o] = 190 * e; D[o + 1] = 160 * e; D[o + 2] = 110 * e; D[o + 3] = 255; }   // sin explorar: pergamino en blanco, sin pistas del terreno
     else { const m = v === 2 ? 1 : 0.55; D[o] = (w ? 40 : 38) * m; D[o + 1] = (w ? 140 : 84) * m; D[o + 2] = (w ? 160 : 56) * m; D[o + 3] = w || t ? 235 : v === 2 ? 0 : 110; }
   }
   mini.base.getContext('2d').putImageData(mini.im, 0, 0);
