@@ -80,6 +80,7 @@ export class Renderer {
     this.barBg.renderOrder = 8; this.barFg.renderOrder = 9;
     this.parts = this.inst(new T.IcosahedronGeometry(1, 0), 500, this.veil(new T.MeshBasicMaterial({ toneMapped: false })), false);
     this.sparks = []; this.pings = [];
+    this.pops = new Map();                                 // cuándo se terminó cada obra, para el saltito; no se guarda con la partida: el reloj empieza de cero al volver
     this.ghost = null; this.sel = new Set();
     this.fogNow.fill(0); this.first = true;
   }
@@ -317,7 +318,7 @@ export class Renderer {
       const f = s.players[e.own].f;
       if (e.k === 'b') {
         if (fogged && e.own && !e.seen) continue;
-        const h = this.height(e.x, e.y), g = e.prog < 1 ? 0.15 + e.prog * 0.85 : 1, pop = e.t1 ? Math.min(1, (time - e.t1) / 0.35) : 1;
+        const h = this.height(e.x, e.y), g = e.prog < 1 ? 0.15 + e.prog * 0.85 : 1, t1 = this.pops.get(e.id), pop = t1 === undefined ? 1 : Math.max(0, Math.min(1, (time - t1) / 0.35));
         const bounce = pop < 1 ? 1 + Math.sin(pop * Math.PI) * 0.08 : 1;
         const lv = e.lv || 0;
         trs(M, e.x, h, e.y, 0, bounce * (1 + lv * 0.04), g * bounce * (1 + lv * 0.09)); COL.set('#fff');

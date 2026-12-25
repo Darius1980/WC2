@@ -425,7 +425,7 @@ function react(quiet) {
     if (e.type === 'wave' && !quiet) { toast('Se acerca un ataque enemigo', true); }
     if (quiet) continue;
     const x = e.x ?? (e.tile % N), y = e.y ?? (e.tile / N) | 0, vis = e.own === 0 || sim.s.vis[idx(Math.max(0, Math.min(N - 1, x | 0)), Math.max(0, Math.min(N - 1, y | 0)))] === 2;
-    if (e.type === 'built' && e.own === 0) { toast(`${NAMES[me().f][e.u][0]}: trabajo finalizado`); snd.play('built'); voz.say(me().f, 'hecho'); const b = sim.get(e.id); if (b) b.t1 = clock; }
+    if (e.type === 'built' && e.own === 0) { toast(`${NAMES[me().f][e.u][0]}: trabajo finalizado`); snd.play('built'); voz.say(me().f, 'hecho'); R.pops.set(e.id, clock); }
     if (e.type === 'upgrade' && e.own === 0) { toast(e.up === 'lv' ? `${NAMES[me().f][e.u][0]}: ya es de nivel ${e.lv + 1}` : `${NAMES[me().f][e.up][0]}: mejora lista`); snd.play('built'); voz.say(me().f, 'mejora'); }
     if (e.type === 'dry' && vis) { voz.say(me().f, 'veta'); toast('Una veta de oro está casi agotada: busca otra'); }
     if (e.type === 'spawn' && e.own === 0) { snd.play('spawn'); if (e.u !== 'worker') voz.say(me().f, 'lista', 12); }
