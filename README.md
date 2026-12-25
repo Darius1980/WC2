@@ -49,6 +49,6 @@ No hay compilación ni dependencias que instalar. [three.js](https://threejs.org
 
 ## Cola de trabajos y mejoras
 
-- Cada personaje guarda hasta 5 trabajos pendientes (`give`, `next` y `drop` en `src/sim.js`). Las obras se encolan solas; lo demás, con «Encolar» o la tecla Mayús.
+- Cada personaje guarda hasta 5 trabajos pendientes (`give`, `next` y `drop` en `src/sim.js`). Las obras, y talar o sacar oro mientras construye, se encolan solas; lo demás, con «Encolar» o la tecla Mayús.
 - Edificios de tres niveles (`LEVELUP`) y herramientas de los obreros (`UPGRADES`), ajustables en `src/data.js`.
 - `node test/cola.mjs` comprueba ambas cosas.

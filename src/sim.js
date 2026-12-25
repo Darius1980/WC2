@@ -233,7 +233,7 @@ export class Sim {
 
   // ---------- cola de trabajos ----------
   // Da una orden del jugador (fn llama a move, build, smart…). Cada unidad la cumple ya o la deja pendiente:
-  // pendiente si se pide (add) y está ocupada, o si es una obra y ya está con otra. Una orden directa vacía su cola.
+  // pendiente si se pide (add) y está ocupada, o si es una faena (obra, tala o mina) y ya está con una obra o tiene cola. Una orden directa vacía su cola.
   // Devuelve { r: lo que devuelva fn, n: cuántas la dejan pendiente, now: cuántas la cumplen ya, full: cuántas no pueden más }.
   give(units, fn, add) {
     const was = units.map(u => ({ o: u.o, path: u.path, fails: u.fails, x: u.x, y: u.y })), out = { n: 0, now: 0, full: 0 };
@@ -241,10 +241,11 @@ export class Sim {
     units.forEach((u, i) => {
       const w = was[i], o = u.o, todo = u.todo || [];
       if (o === w.o) return;
-      if (!(add ? w.o.t !== 'idle' : o.t === 'build' && ((w.o.t === 'build' && !w.o.self) || todo.length))) { u.todo = []; out.now++; return; }
+      if (!(add ? w.o.t !== 'idle' : (o.t === 'build' || o.t === 'gather') && ((w.o.t === 'build' && !w.o.self) || todo.length))) { u.todo = []; out.now++; return; }
       u.o = w.o; u.fails = w.fails; u.path = u.x === w.x && u.y === w.y ? w.path : null;
       const same = q => q.t === o.t && (o.t === 'build' || o.t === 'attack') && q.id === o.id;
-      if (same(w.o) || todo.some(same)) return;
+      const last = todo[todo.length - 1];
+      if (same(w.o) || todo.some(same) || (last && o.t === 'gather' && last.t === 'gather' && last.res === o.res && last.id === o.id && last.tile === o.tile)) return;
       if (todo.length >= QUEUE) { out.full++; return; }
       delete o.back;
       u.todo = [...todo, o]; out.n++;
@@ -258,6 +259,7 @@ export class Sim {
       if (o.t === 'build' && (!e || (e.prog >= 1 && e.hp >= e.max))) continue;
       if (o.t === 'attack' && !e) continue;
       if (o.t === 'gather' && u.carry && u.carry.r === o.res && u.carry.n >= LOAD) o.ph = 'ret';
+      if (o.ph === 'ret' && !u.carry) o.ph = 'go';
       this.order(u, o);
       return true;
     }
