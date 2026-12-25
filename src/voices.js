@@ -27,21 +27,23 @@ export class Voices {
   get works() { return !!this.syn && typeof SpeechSynthesisUtterance === 'function'; }
   // En iPhone la primera frase tiene que salir de un toque: esta es muda.
   unlock() { if (!this.works || this.open) return; this.open = true; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; this.syn.speak(u); }
+  // Solo castellano de España: si el dispositivo no lo tiene, mejor callar que usar otro acento.
+  get spain() { return this.works ? this.syn.getVoices().filter(v => /^(es|spa)[-_](ES|ESP)\b/i.test(v.lang)) : []; }
   pick(f) {
-    const all = this.syn.getVoices().filter(v => /^es/i.test(v.lang)), es = all.filter(v => /es[-_]ES/i.test(v.lang)), list = es.length ? es : all;
+    const list = this.spain;
     const men = list.filter(v => MALE.test(v.name) && !/female/i.test(v.name)), rest = list.filter(v => !men.includes(v));
     return f === 'orcos' ? men[0] || list[0] : men[1] || rest[0] || list[0];      // si hay dos voces, una para cada bando
   }
   // every: segundos mínimos entre dos frases de esta clase; force: corta la anterior
   say(f, key, every = 0, force) {
     const list = L[f][key], now = performance.now() / 1000;
-    if (!this.on || !this.works || !list || (every && now - (this.last[key] ?? -99) < every)) return;
+    if (!this.on || !this.spain.length || !list || (every && now - (this.last[key] ?? -99) < every)) return;
     if (!force && this.syn.speaking && now < (this.until || 0)) return;
     let i = (Math.random() * list.length) | 0;
     if (list.length > 1 && this.said === key + i) i = (i + 1) % list.length;
     this.said = key + i; this.last[key] = now; this.until = now + 4;
     const who = key.split('_')[0], [p, r] = TONE[f][who] || TONE[f].aviso, u = this.cur = new SpeechSynthesisUtterance(list[i]), v = this.pick(f);
-    u.lang = 'es-ES'; if (v) u.voice = v;
+    u.lang = v.lang; u.voice = v;
     u.pitch = p; u.rate = r; u.volume = 1;
     this.syn.cancel(); this.syn.speak(u);
   }

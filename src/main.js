@@ -374,7 +374,7 @@ function pauseMenu() {
   modal('<h2>Pausa</h2>', [
     [oo('×' + cfg.speed, 'Velocidad'), () => { cfg.speed = cfg.speed === 1 ? 1.5 : cfg.speed === 1.5 ? 2 : 1; again(); }, 'opt'],
     [oo(sn(cfg.sfx), 'Efectos'), () => { cfg.sfx = snd.sfx = !cfg.sfx; again(); }, 'opt'],
-    [oo(sn(cfg.voice), 'Voces'), () => { cfg.voice = voz.on = !cfg.voice; again(); }, 'opt'],
+    [oo(voz.spain.length ? sn(cfg.voice) : 'Falta voz de España', 'Voces'), () => { cfg.voice = voz.on = !cfg.voice; again(); }, 'opt'],
     [oo(sn(cfg.music), 'Música'), () => { cfg.music = snd.music = !cfg.music; again(); }, 'opt'],
     [oo(sn(cfg.tips), 'Consejos'), () => { cfg.tips = !cfg.tips; again(); }, 'opt'],
     [oo(G3[cfg.gfx], 'Gráficos'), () => { cfg.gfx = cfg.gfx === 'auto' ? 'alto' : cfg.gfx === 'alto' ? 'bajo' : 'auto'; R.setQuality(cfg.gfx === 'bajo' ? 0.6 : 1); again(); }, 'opt'],
