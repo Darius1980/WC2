@@ -5,7 +5,7 @@ Object.assign(p, { amber: 9000, wood: 9000, food: 900, steel: 900 }); s.s.vis.fi
 const hq = s.mine(0, e => e.type === 'hq')[0], [w, w2] = s.mine(0, e => e.type === 'worker');
 const spot = t => { let b = null, d = 99; for (let y = 1; y < 60; y++) for (let x = 1; x < 60; x++) { const q = Math.hypot(x - hq.x, y - hq.y); if (q < d && q > 4 && x % 5 === 0 && y % 5 === 0 && s.canPlace(0, t, x, y)) { d = q; b = [x, y]; } } return b; };
 const put = (u, add) => { let b; const q = s.give([u], () => b = s.place(0, 'house', ...spot('house'), [u]), add); return [b, q.n, q.now, q.full]; };
-const ok = (n, c) => console.log(c ? '✓' : '✗ FALLA', n), c || (process.exitCode = 1);
+const ok = (n, c) => { console.log(c ? '✓' : '✗ FALLA', n); if (!c) process.exitCode = 1; };
 const B = []; for (let i = 0; i < 7; i++) B.push(put(w));
 ok('1 en marcha, 5 en cola, la 7.ª no entra', B[0][2] === 1 && B.slice(1, 6).every(b => b[1] === 1) && B[6][3] === 1 && w.todo.length === 5 && w.o.id === B[0][0].id);
 s.give([w], () => s.build([w], B[2][0])); ok('no repite un trabajo ya en cola', w.todo.length === 5);
