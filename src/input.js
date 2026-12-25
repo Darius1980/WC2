@@ -31,7 +31,11 @@ export class Input {
     if (P) {
       const [gx, gy] = this.R.toGround(p.x, p.y);
       if (gx > P.tx - 1 && gx < P.tx + P.s + 1 && gy > P.ty - 1 && gy < P.ty + P.s + 1) { p.ghost = [gx - P.tx - P.s / 2, gy - P.ty - P.s / 2]; }
-    } else if (!p.mouse && !this.boxMode) this.hold = setTimeout(() => { if (this.pts.size === 1 && !this.did) { this.did = 'box'; this.drawBox(p); navigator.vibrate?.(15); } }, 380);
+    } else if (p.btn <= 0 && !this.boxMode) this.hold = setTimeout(() => { if (this.pts.size === 1 && !this.did) {
+      // Mantener pulsado: con alguien elegido es una orden; sin nadie, empieza el marco
+      if (this.G.canOrder()) { this.did = 'order'; this.G.tapAt(p.x, p.y, true); navigator.vibrate?.(25); return; }
+      if (p.mouse) return;
+      this.did = 'box'; this.drawBox(p); navigator.vibrate?.(15); } }, 380);
   }
   move(e) {
     const p = this.pts.get(e.pointerId);
@@ -46,7 +50,7 @@ export class Input {
       const g1 = R.toGround(...m1); R.look.x += g0[0] - g1[0]; R.look.z += g0[1] - g1[1]; R.aim();
       return;
     }
-    if (!this.did && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > (p.mouse ? 5 : 11)) {
+    if (!this.did && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > (p.mouse ? (p.btn === 2 ? 10 : 5) : 11)) {
       clearTimeout(this.hold);
       this.did = p.ghost ? 'ghost' : this.boxMode || (p.mouse && p.btn === 0 && !this.G.placing) ? 'box' : 'pan';
     }

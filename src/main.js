@@ -2,6 +2,7 @@
 import { N, DT, TPS, RES, RES_NAME, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER, UPGRADES, NAMES } from './data.js';
 import { LEVELS } from './levels.js';
 import { Sim, idx } from './sim.js';
+import { KINDS } from './map.js';
 import { stepAI } from './ai.js';
 import { Renderer } from './render.js';
 import { Sound } from './audio.js';
@@ -25,13 +26,13 @@ let img, sim, mode = 'menu', paused = false, sel = [], placing = null, onlyMove 
 const G = window.juego = {
   voz, snd,                                  // también útil para probar desde la consola
   get sim() { return sim; }, get R() { return R; }, get sel() { return sel; }, get mode() { return mode; },
-  select, command, tapAt, startPlacing, movePlacing, get placing() { return placing; }, boxSelect, sameType,
+  select, command, tapAt, canOrder: () => !placing && mineSel().length > 0, startPlacing, movePlacing, get placing() { return placing; }, boxSelect, sameType,
   fast(sec) { for (let i = 0; i < sec * TPS; i++) { sim.step(); stepAI(sim); react(true); } },
 };
 
 // ---------- portada ----------
 function diorama() {
-  sim = Sim.create({ map: 'vado', seed: 4, players: [{ f: 'humanos' }, { f: 'orcos' }] });
+  sim = Sim.create({ map: 'portada', seed: 4, players: [{ f: 'humanos' }, { f: 'orcos' }] });
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (Math.hypot(x - 31.5, y - 31.5) < 12.5 && Math.hypot(x - 31.5, y - 31.5) > 0) { const d = Math.abs(x + y - 63) + Math.abs(x - y) * 0.2; if (d < 13) sim.s.wood[idx(x, y)] = 0; }
   const b = (o, t, x, y) => sim.addBuilding(o, t, x, y, true), u = (o, t, x, y, a) => { sim.addUnit(o, t, x, y).a = a; };
   b(0, 'hq', 23, 34); b(0, 'tower', 28, 37); b(0, 'house', 21, 38); b(1, 'hq', 36, 24); b(1, 'tower', 33, 23); b(1, 'house', 40, 28);
@@ -71,7 +72,9 @@ const save = () => store.set('cfg', cfg);
 function start(loaded) {
   if (loaded) lvl = loaded.s.level.i;
   const L = LEVELS[lvl];
-  sim = loaded || Sim.create({ map: L.map, seed: (Math.random() * 1e6) | 0, level: L, players: [{ f: cfg.f }, { f: other(cfg.f), ai: L.foe }] });
+  const kinds = KINDS.filter(k => k !== cfg.kind), kind = L.map === 'azar' ? kinds[(Math.random() * kinds.length) | 0] : L.map;
+  if (!loaded) { cfg.kind = kind; save(); }
+  sim = loaded || Sim.create({ map: kind, seed: (Math.random() * 1e6) | 0, level: L, players: [{ f: cfg.f }, { f: other(cfg.f), ai: L.foe }] });
   sim.s.level.i = lvl;
   voz.ready(sim.s.players[0].f);
   mode = 'play'; paused = false; sel = []; tip = 0; goalH = ''; onlyMove = false; sig = ''; alertT = warT = -99; toastT = 0;
@@ -94,6 +97,7 @@ const me = () => sim.s.players[0];
 function select(list, center) {
   sel = list.filter(e => e && !e.dead);
   R.sel = new Set(sel.map(e => e.id)); sig = '';
+  if (cfg.hold !== 1 && mode === 'play' && mineSel().length) { cfg.hold = 1; save(); toast('Mantén pulsado un sitio, o clic derecho, y tus elegidos irán a trabajar o luchar allí'); }
   if (center && sel.length) { R.look.x = sel.reduce((a, e) => a + e.x, 0) / sel.length; R.look.z = sel.reduce((a, e) => a + e.y, 0) / sel.length + 1; }
 }
 const mineSel = () => sel.filter(e => e.own === 0 && e.k === 'u');
@@ -113,17 +117,21 @@ function pick(sx, sy) {
   return { x: Math.max(0.5, Math.min(N - 0.5, gx)), y: Math.max(0.5, Math.min(N - 0.5, gy)) };
 }
 
-function command(t) {                                       // devuelve true si había a quién ordenar
+function command(t, smart) {                                       // devuelve true si había a quién ordenar
   const us = mineSel(), ws = us.filter(u => u.type === 'worker');
   if (us.length) {
     if (t.e && t.e.own === 1) { sim.attack(us, t.e); R.ping(t.e.x, t.e.y, '#ff5a4a'); }
     else if (t.e && t.e.k === 'v') { if (ws.length) sim.gather(ws, 'amber', t.e.id); const r = us.filter(u => u.type !== 'worker'); if (r.length) sim.move(r, t.e.x, t.e.y + 2, true); R.ping(t.e.x, t.e.y, '#ffd15a'); }
     else if (t.tile !== undefined) { if (ws.length) sim.gather(ws, 'wood', t.tile); const r = us.filter(u => u.type !== 'worker'); if (r.length) sim.move(r, t.x, t.y, true); R.ping(t.x, t.y, '#ffd15a'); }
-    else if (t.e && t.e.k === 'b' && ws.length) {
+    else if (t.e && t.e.k === 'b' && ws.length && (!smart || t.e.prog < 1 || t.e.hp < t.e.max || (BUILDINGS[t.e.type].drop && ws.some(w => w.carry)))) {
       if (t.e.prog < 1 || t.e.hp < t.e.max) sim.build(ws, t.e);
       else if (BUILDINGS[t.e.type].drop && ws.some(w => w.carry)) ws.forEach(w => { if (w.carry) sim.order(w, { t: 'gather', res: w.carry.r, tile: null, id: null, ph: 'ret', drop: t.e.id }); });
       else return false;
       R.ping(t.e.x, t.e.y, '#7dffb0');
+    } else if (smart && (t.x !== undefined || t.e)) {
+      const x = t.x ?? t.e.x, y = t.y ?? t.e.y;
+      if (onlyMove && us.length > ws.length) { sim.move(us, x, y); R.ping(x, y, '#ffffff'); }
+      else { const r = sim.smart(us, x, y); R.ping(x, y, { work: '#ffd15a', fight: '#ff5a4a', go: '#7dffb0' }[r]); snd.play('go'); say(us, r === 'fight' ? 'ataca' : 'va'); return true; }
     } else if (t.x !== undefined) { sim.move(us, t.x, t.y, !onlyMove); R.ping(t.x, t.y, onlyMove ? '#ffffff' : '#7dffb0'); }
     else return false;
     snd.play('go'); say(us, t.e && t.e.own === 1 && us.some(u => u.type !== 'worker') ? 'ataca' : 'va');
@@ -140,7 +148,7 @@ function command(t) {                                       // devuelve true si 
 function tapAt(sx, sy, forced) {
   if (placing) { const [x, y] = R.toGround(sx, sy); movePlacing(x, y); return; }
   const t = pick(sx, sy);
-  if (forced) { command(t); return; }
+  if (forced) return command(t, true);
   if (t.e && t.e.own === 0 && t.e.k === 'u') { select([t.e]); snd.play('tap'); say(sel, 'elige'); return; }
   if (command(t)) return;
   if (t.e) { select([t.e]); snd.play('tap'); } else if (!mineSel().length) select([]);
@@ -264,8 +272,13 @@ function drawHud() {
 
 // ---------- consejos ----------
 const nOf = t => sim.mine(0, e => e.k === 'b' && e.type === t).length;
+function foeSide() {
+  const [[a, b], [c, d]] = sim.s.start || [[11, 52], [52, 11]], x = c - a, y = d - b;
+  const v = Math.abs(y) > 14 ? (y < 0 ? 'arriba' : 'abajo') : '', h = Math.abs(x) > 14 ? (x < 0 ? 'a la izquierda' : 'a la derecha') : '';
+  return [v, h].filter(Boolean).join(' ');
+}
 const TIPS = {
-  oro: [n => `Pulsa «Ociosos» para elegir a un ${n.worker[0]} y luego toca la veta de oro.`, us => us.some(u => u.o.t === 'gather' && u.o.res === 'amber')],
+  oro: [n => `Pulsa «Ociosos» para elegir a un ${n.worker[0]} y luego toca la veta de oro: es el punto amarillo del minimapa.`, us => us.some(u => u.o.t === 'gather' && u.o.res === 'amber')],
   madera: [n => `Ahora manda a otro ${n.worker[0]} a talar: elígelo y toca un árbol.`, us => us.some(u => u.o.t === 'gather' && u.o.res === 'wood')],
   obreros: [n => `Toca tu edificio principal (${n.hq[0]}) y saca más obreros.`, us => us.filter(u => u.type === 'worker').length >= 6],
   casa: [n => `Con un obrero elegido, construye: ${n.house[0]}. Da comida y sitio para más tropas.`, () => nOf('house') > 0],
@@ -275,7 +288,7 @@ const TIPS = {
   torre: [n => `Construye junto a tu base: ${n.tower[0]}. Dispara sola a quien se acerque.`, () => nOf('tower') > 0],
   fundicion: [n => `Construye: ${n.forge[0]}. Convierte oro y madera en acero.`, () => nOf('forge') > 0],
   jinetes: [n => `Con acero ya puedes entrenar: ${n.rider[0]}. Es rápido y aguanta mucho.`, us => us.some(u => u.type === 'rider')],
-  ataca: [() => 'El enemigo está arriba a la derecha. Pulsa «Tropas», muévete con el minimapa y toca allí el terreno.', () => sim.s.ents.some(e => e.own === 1 && e.k === 'b' && e.seen)],
+  ataca: [() => `El enemigo está ${foeSide()}. Pulsa «Tropas», muévete con el minimapa y mantén pulsado el terreno: irán y atacarán.`, () => sim.s.ents.some(e => e.own === 1 && e.k === 'b' && e.seen)],
 };
 const goalText = (g, [a, b, left]) => {
   const n = NAMES[me().f];
@@ -307,7 +320,7 @@ function drawMini() {
   const D = mini.im.data;
   for (let i = 0; i < N * N; i++) {
     const v = s.vis[i], w = s.terr[i] === 1, t = s.wood[i] > 0, o = i * 4;
-    if (!v) { const m = w ? 0.68 : t ? 0.84 : 1, e = ((i % N) + ((i / N) | 0)) % 2 ? 1 : 0.965; D[o] = (w ? 176 : 190) * m * e; D[o + 1] = (w ? 172 : 160) * m * e; D[o + 2] = (w ? 160 : 110) * m * e; D[o + 3] = 255; }   // sin explorar: pergamino con el trazo del terreno
+    if (!v) { const m = w ? 0.68 : s.terr[i] === 2 ? 0.7 : t ? 0.84 : 1, e = ((i % N) + ((i / N) | 0)) % 2 ? 1 : 0.965; D[o] = (w ? 176 : 190) * m * e; D[o + 1] = (w ? 172 : 160) * m * e; D[o + 2] = (w ? 160 : 110) * m * e; D[o + 3] = 255; }   // sin explorar: pergamino con el trazo del terreno
     else { const m = v === 2 ? 1 : 0.55; D[o] = (w ? 40 : 38) * m; D[o + 1] = (w ? 140 : 84) * m; D[o + 2] = (w ? 160 : 56) * m; D[o + 3] = w || t ? 235 : v === 2 ? 0 : 110; }
   }
   mini.base.getContext('2d').putImageData(mini.im, 0, 0);

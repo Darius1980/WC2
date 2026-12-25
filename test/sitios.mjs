@@ -1,11 +1,12 @@
 // Comprueba que los obreros se reparten alrededor de lo que trabajan sin pisarse.
 // Uso: node test/sitios.mjs [obreros en el oro] [en la madera] [construyendo]
 import { Sim } from '../src/sim.js';
+import { KINDS } from '../src/map.js';
 import { N, TPS } from '../src/data.js';
 
 const [G = 8, W = 8, B = 4] = process.argv.slice(2).map(Number);
 let fails = 0;
-for (const map of ['vado', 'lagunas', 'espesura']) {
+for (const map of KINDS) {
   const sim = Sim.create({ map, seed: 7, players: [{ f: 'humanos' }, { f: 'orcos' }] });
   const hq = sim.mine(0, e => e.type === 'hq')[0], us = sim.mine(0, e => e.type === 'worker');
   while (us.length < G + W + B) { const [x, y] = sim.freeNear(hq.x + 3, hq.y + 3); us.push(sim.addUnit(0, 'worker', x, y)); }

@@ -25,8 +25,9 @@ No hay compilación ni dependencias que instalar. [three.js](https://threejs.org
 | Acercar y alejar | Pellizcar | Rueda |
 | Elegir | Tocar | Clic |
 | Elegir todas las iguales | Doble toque | Doble clic |
-| Elegir varias | Mantener y arrastrar, o «Marco» | Arrastrar |
-| Dar una orden | Tocar el destino | Clic o clic derecho |
+| Elegir varias | «Marco», o mantener y arrastrar sin nadie elegido | Arrastrar |
+| Dar una orden | Tocar el destino | Clic |
+| Ir y trabajar o atacar lo que haya cerca | Mantener pulsado | Clic derecho o mantener |
 
 ## Código
 
@@ -43,5 +44,5 @@ No hay compilación ni dependencias que instalar. [three.js](https://threejs.org
 ## Pruebas
 
     npm test                                   # 2 partidas completas por mapa, máquina contra máquina
-    node test/partidas.mjs 10 normal normal vado   # equilibrio entre bandos
+    node test/partidas.mjs 10 normal normal riscos   # equilibrio entre bandos
     node test/niveles.mjs 4                        # ¿se pueden ganar todos los niveles?

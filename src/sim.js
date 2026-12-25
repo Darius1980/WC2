@@ -1,7 +1,7 @@
 // Simulación pura: no sabe nada de gráficos, así que se puede probar en Node.
 // Todo lo que vive en `this.s` es JSON simple y sirve tal cual como partida guardada.
 import { N, DT, TPS, POP_MAX, UNITS, BUILDINGS, UPGRADES, RES } from './data.js';
-import { makeMap, idx, GRASS, SAND, WATER, ROCK, START } from './map.js';
+import { makeMap, idx, GRASS, SAND, WATER, ROCK } from './map.js';
 import { findPath, clearLine } from './path.js';
 
 const DIG = { amber: 2.4, wood: 4 };  // segundos de faena por carga (múltiplos de 0,8: un golpe cada vez)
@@ -28,7 +28,7 @@ export class Sim {
     const m = makeMap(map, seed);
     const sim = new Sim({
       v: 3, map, seed: m.seed, level: level && { goals: level.goals, allow: level.allow || null, waves: level.waves || [], camp: level.camp || null }, tick: 0, nid: 1, over: null,
-      terr: m.terr, wood: m.wood, ents: [], proj: [],
+      start: m.start, terr: m.terr, wood: m.wood, ents: [], proj: [],
       vis: new Array(N * N).fill(0),
       players: players.map(p => ({
         f: p.f, ai: p.ai || null, amber: 300, wood: 220, food: 60, steel: 0, cap: 0, pop: 0,
@@ -37,7 +37,7 @@ export class Sim {
     });
     for (const [x, y, n] of m.veins) sim.add({ k: 'v', x: x + 1, y: y + 1, tx: x, ty: y, size: 2, amt: n, max: n });
     players.forEach((p, o) => {
-      const [cx, cy] = START[o];
+      const [cx, cy] = m.start[o];
       if (o && level && !level.foe) return;                // niveles sin base rival
       sim.addBuilding(o, 'hq', cx - (o ? 1 : 2), cy - (o ? 1 : 2), true);
       for (let i = 0; i < 4; i++) sim.addUnit(o, 'worker', cx + (o ? 0.5 : -0.5) + (o ? -1 : 1) * (i % 2) * 1.1, cy + (o ? -1 : 1) * (4 + (i >> 1)) + 0.5);
@@ -45,7 +45,7 @@ export class Sim {
     if (level) {
       Object.assign(sim.s.players[0], level.start);
       if (level.rich) for (const k of RES) sim.s.players[1][k] += level.rich;
-      const [cx, cy] = START[1];
+      const [cx, cy] = m.start[1];
       if (level.camp) {
         if (!level.foe) for (const [t, x, y] of [['house', -1, 1], ['depot', 3, -1], ['barracks', -5, -2]]) if (sim.freeRect(cx + x, cy + y, BUILDINGS[t].size)) sim.addBuilding(1, t, cx + x, cy + y, true);
         sim.troop(1, level.camp, cx - 4, cy + 5);
@@ -74,7 +74,7 @@ export class Sim {
   stepLevel() {
     const s = this.s, L = s.level, t = s.tick / TPS;
     while (L.waves.length && t >= L.waves[0][0]) {
-      const us = this.troop(1, L.waves.shift()[1], START[1][0], START[1][1]), h = this.mine(0, e => e.k === 'b')[0];
+      const at = (s.start || [0, [52, 11]])[1], us = this.troop(1, L.waves.shift()[1], ...at), h = this.mine(0, e => e.k === 'b')[0];
       if (h) this.move(us, h.x + 3, h.y - 3, true);
       this.events.push({ type: 'wave' });
     }
@@ -163,6 +163,44 @@ export class Sim {
       const u = left.splice(b, 1)[0];
       this.order(u, { t: attack && u.type !== 'worker' ? 'amove' : 'move', x: sx, y: sy });
     }
+  }
+  // Orden con intención: ir a un punto y hacer allí lo que toque. Los soldados luchan con quien encuentren;
+  // los obreros terminan una obra, recogen lo que haya cerca o, si no hay nada, se defienden.
+  // Devuelve 'work', 'fight' o 'go'.
+  smart(units, x, y) {
+    const ws = units.filter(u => u.type === 'worker'), rest = units.filter(u => u.type !== 'worker');
+    let r = 'go';
+    if (rest.length) {
+      const e = this.known(rest[0].own, x, y, 4);
+      if (e) { this.attack(rest, e); for (const u of rest) u.o.auto = { t: 'amove', x, y }; r = 'fight'; } else this.move(rest, x, y, true);
+    }
+    if (ws.length) {
+      const job = this.jobs(ws, x, y);
+      if (job) r = r === 'go' ? job : r;
+      else { this.move(ws, x, y); for (const u of ws) u.o.seek = true; }
+    }
+    return r;
+  }
+  known(own, x, y, r) {                                    // enemigo cercano que el jugador ya ve
+    let best = null, bd = r;
+    for (const e of this.s.ents) {
+      if (e.k === 'v' || e.own === own || (own === 0 && !(e.k === 'u' ? this.visible(e) : e.seen))) continue;
+      const d = this.gap(x, y, e) + (e.k === 'b' ? 0.5 : 0);
+      if (d < bd) { bd = d; best = e; }
+    }
+    return best;
+  }
+  jobs(ws, x, y, R = 3.5) {
+    const own = ws[0].own, seen = i => own !== 0 || this.s.vis[i];
+    const site = this.s.ents.filter(e => e.k === 'b' && e.own === own && e.prog < 1 && this.gap(x, y, e) < 2).sort((a, b) => this.gap(x, y, a) - this.gap(x, y, b))[0];
+    if (site) { this.build(ws, site); return 'work'; }
+    const v = this.nearVein(x, y, R), dv = v && seen(idx(Math.floor(v.x), Math.floor(v.y))) ? this.gap(x, y, v) : 99;
+    const t = this.nearTree(x, y, 4), dt = t !== null && seen(t) ? this.gap(x, y, { tx: t % N, ty: (t / N) | 0, size: 1 }) : 99;
+    if (dv < 99 && dv <= dt + 1) { this.gather(ws, 'amber', v.id); return 'work'; }
+    if (dt < R) { this.gather(ws, 'wood', t); return 'work'; }
+    const e = this.known(own, x, y, R);
+    if (e) { this.attack(ws, e); return 'fight'; }
+    return null;
   }
   spread(x, y, n) {
     const c = this.blocked(Math.floor(x), Math.floor(y)) ? this.freeNear(x, y) || [x, y] : [x, y];
@@ -376,7 +414,7 @@ export class Sim {
           const e = this.enemyNear(u.own, u.x, u.y, d.sight);
           if (e) { this.order(u, { t: 'attack', id: e.id, auto: { ...o }, ox: u.x, oy: u.y }); break; }
         }
-        if (this.travel(u, { x0: Math.floor(o.x), y0: Math.floor(o.y), x1: Math.floor(o.x) + 1, y1: Math.floor(o.y) + 1, r: 0 }, [o.x, o.y])) this.order(u, { t: 'idle' });
+        if (this.travel(u, { x0: Math.floor(o.x), y0: Math.floor(o.y), x1: Math.floor(o.x) + 1, y1: Math.floor(o.y) + 1, r: 0 }, [o.x, o.y])) { this.order(u, { t: 'idle' }); if (o.seek) this.jobs([u], u.x, u.y, 4.5); }   // al llegar mira si hay faena
         break;
       }
       case 'attack': this.doAttack(u, d, p, scan); break;

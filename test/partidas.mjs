@@ -1,6 +1,7 @@
 // Juega partidas enteras de máquina contra máquina y comprueba que nada se rompe.
 import { Sim } from '../src/sim.js';
 import { stepAI } from '../src/ai.js';
+import { KINDS } from '../src/map.js';
 import { TPS, RES } from '../src/data.js';
 
 const games = Number(process.argv[2] || 2), wins = { humanos: 0, orcos: 0, nadie: 0 };
@@ -9,7 +10,7 @@ const check = (ok, msg) => { if (!ok) { fails++; console.log('  FALLO:', msg); }
 const LV = process.argv[3] || 'normal', LV2 = process.argv[4] || LV;
 
 const only = process.argv[5];
-for (const map of only ? [only] : ['vado', 'lagunas', 'espesura']) for (let g = 0; g < games; g++) {
+for (const map of only ? [only] : KINDS) for (let g = 0; g < games; g++) {
   const fs = g % 2 ? ['orcos', 'humanos'] : ['humanos', 'orcos'];
   let sim = Sim.create({ map, seed: 100 + g * 7, players: [{ f: fs[0], ai: LV }, { f: fs[1], ai: LV2 }] });
   const t0 = performance.now(); let worst = 0;
