@@ -22,6 +22,7 @@ export class Sound {
     comp.connect(c.destination);
     this.out = c.createGain(); this.out.gain.value = 0.8; this.out.connect(comp);
     this.mus = c.createGain(); this.mus.gain.value = 0.16; this.mus.connect(comp);
+    this.voz = c.createGain(); this.voz.gain.value = 1; this.voz.connect(comp);
     const n = this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = n.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     this.next = c.currentTime + 0.3; this.beat = 0;
