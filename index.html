@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Brasa y Marea</title>
+<meta name="claude:search" content="Brasa y Marea: juego de estrategia en tiempo real en 3D para móvil, en español. Eliges la Corte de Nácar o los Hornos de Cendra, extraes ámbar, talas, construyes una base, entrenas tropas y destruyes la base rival. Controles táctiles, tres mapas y tres niveles. También: RTS, juego de construir base y ejército.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0c1a20">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@500;700;800&family=Caprasimo&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game" aria-label="Campo de batalla"></canvas>
+<div id="box"></div>
+<div id="load"><b>Brasa y Marea</b><span>Encendiendo hornos y llenando charcas…</span></div>
+
+<main id="menu" hidden>
+  <header><h1>Brasa y Marea</h1><p>Construye, recolecta y conquista el valle.</p></header>
+  <section class="sheet">
+    <button id="resume" class="big alt" hidden>Continuar partida</button>
+    <h2>Elige tu bando</h2>
+    <div id="factions"></div>
+    <h2>Mapa</h2><div class="seg" id="maps"></div>
+    <h2>Rival</h2><div class="seg" id="levels"></div>
+    <button id="play" class="big">Jugar</button>
+  </section>
+</main>
+
+<div id="hud" hidden>
+  <div id="top">
+    <span class="res" title="Ámbar"><img id="iA" alt="Ámbar"><b id="rA">0</b></span>
+    <span class="res" title="Madera"><img id="iW" alt="Madera"><b id="rW">0</b></span>
+    <span class="res" title="Tropas y espacio disponible"><svg viewBox="0 0 24 24"><path d="M4 21v-9l8-7 8 7v9h-6v-6h-4v6z"/></svg><b id="rP">0/0</b></span>
+    <button id="pause" aria-label="Pausa"><svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+  </div>
+  <div id="tip"><p></p><button aria-label="Ocultar consejos">×</button></div>
+  <div id="toast" role="status"></div>
+  <nav id="quick">
+    <button id="qIdle"><svg viewBox="0 0 24 24"><path d="M14 3l7 7-2 2-2-2L7 20l-3-3L14 7l-2-2z"/></svg><span>Ociosos</span><i></i></button>
+    <button id="qArmy"><svg viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3 9-8 11-5-2-8-6-8-11V5z"/></svg><span>Tropas</span><i></i></button>
+    <button id="qBox"><svg viewBox="0 0 24 24"><path d="M3 3h6v2H5v4H3zM15 3h6v6h-2V5h-4zM3 15h2v4h4v2H3zM19 15h2v6h-6v-2h4z"/></svg><span>Marco</span></button>
+    <button id="qBase"><svg viewBox="0 0 24 24"><path d="M4 21V9l3 2V8l5-5 5 5v3l3-2v12h-6v-5h-4v5z"/></svg><span>Base</span></button>
+  </nav>
+  <div id="bottom">
+    <canvas id="mini" width="192" height="192" aria-label="Minimapa"></canvas>
+    <div id="panel"><div id="info"></div><div id="acts"></div></div>
+  </div>
+  <div id="placing" hidden><p></p><button id="pNo" class="big alt">Cancelar</button><button id="pYes" class="big">Construir</button></div>
+</div>
+<div id="modal" hidden><div class="card"></div></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

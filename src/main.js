@@ -1,0 +1,401 @@
+// Une simulación, dibujo, sonido e interfaz.
+import { N, DT, TPS, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER, UPGRADES, NAMES, MAPS, LEVELS } from './data.js';
+import { Sim, idx } from './sim.js';
+import { stepAI } from './ai.js';
+import { Renderer } from './render.js';
+import { Sound } from './audio.js';
+import { Input } from './input.js';
+
+const $ = id => document.getElementById(id);
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem('brasaymarea.' + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('brasaymarea.' + k, JSON.stringify(v)); } catch { /* sin almacenamiento: se juega igual */ } },
+  del(k) { try { localStorage.removeItem('brasaymarea.' + k); } catch { /* nada */ } },
+};
+const cfg = Object.assign({ f: 'nacar', map: 'vado', lv: 'facil', tips: true, sfx: true, music: true, speed: 1, gfx: 'auto' }, store.get('cfg'));
+const other = f => (f === 'nacar' ? 'cendra' : 'nacar');
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
+
+const R = new Renderer($('game')), snd = new Sound();
+let img, sim, mode = 'menu', paused = false, sel = [], placing = null, onlyMove = false, tip = 0, alertT = -99, warT = -99, sig = '';
+
+const G = window.juego = {                                  // también útil para probar desde la consola
+  get sim() { return sim; }, get R() { return R; }, get sel() { return sel; }, get mode() { return mode; },
+  select, command, tapAt, startPlacing, movePlacing, get placing() { return placing; }, boxSelect, sameType,
+  fast(sec) { for (let i = 0; i < sec * TPS; i++) { sim.step(); stepAI(sim); react(true); } },
+};
+
+// ---------- portada ----------
+function diorama() {
+  sim = Sim.create({ map: 'vado', seed: 4, players: [{ f: 'nacar' }, { f: 'cendra' }] });
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (Math.hypot(x - 31.5, y - 31.5) < 12.5 && Math.hypot(x - 31.5, y - 31.5) > 0) { const d = Math.abs(x + y - 63) + Math.abs(x - y) * 0.2; if (d < 13) sim.s.wood[idx(x, y)] = 0; }
+  const b = (o, t, x, y) => sim.addBuilding(o, t, x, y, true), u = (o, t, x, y, a) => { sim.addUnit(o, t, x, y).a = a; };
+  b(0, 'hq', 23, 34); b(0, 'tower', 28, 37); b(0, 'house', 22, 31); b(1, 'hq', 36, 24); b(1, 'tower', 33, 23); b(1, 'house', 40, 29);
+  for (let i = 0; i < 3; i++) { u(0, 'melee', 28.6 + i * 1.1, 32.4 + i * 1.1, 2.3); u(0, 'ranged', 27.4 + i * 1.1, 33.6 + i * 1.1, 2.3); u(1, 'melee', 32 + i * 1.1, 29 + i * 1.1, -0.9); u(1, 'ranged', 33.2 + i * 1.1, 27.9 + i * 1.1, -0.9); }
+  u(0, 'siege', 27, 32, 2.3); u(1, 'siege', 37.2, 31, -0.9); u(0, 'worker', 25, 39, 0.4); u(1, 'worker', 35, 28.6, -0.2);
+  R.load(sim, { fog: false });
+}
+function showMenu() {
+  mode = 'menu'; paused = false; sel = []; endPlacing();
+  $('hud').hidden = true; $('modal').hidden = true; $('menu').hidden = false;
+  $('resume').hidden = !store.get('save');
+  diorama(); drawMenu();
+}
+function drawMenu() {
+  const fs = $('factions'); fs.innerHTML = '';
+  for (const [k, f] of Object.entries(FACTIONS)) {
+    const b = el('button', '', `<img alt="" src="${img[k + '.melee']}"><img alt="" src="${img[k + '.hq']}"><b>${f.name}</b><span>${f.trait}</span>`);
+    b.style.setProperty('--d', f.dark); b.setAttribute('aria-pressed', cfg.f === k);
+    b.onclick = () => { cfg.f = k; snd.unlock(); snd.play('tap'); save(); drawMenu(); };
+    fs.append(b);
+  }
+  for (const [id, data, key] of [['maps', MAPS, 'map'], ['levels', LEVELS, 'lv']]) {
+    $(id).innerHTML = '';
+    for (const [k, [n, d]] of Object.entries(data)) { const b = el('button', '', `<b>${n}</b><span>${d}</span>`); b.setAttribute('aria-pressed', cfg[key] === k); b.onclick = () => { cfg[key] = k; snd.unlock(); snd.play('tap'); save(); drawMenu(); }; $(id).append(b); }
+  }
+}
+const save = () => store.set('cfg', cfg);
+
+function start(loaded) {
+  sim = loaded || Sim.create({ map: cfg.map, seed: (Math.random() * 1e6) | 0, players: [{ f: cfg.f }, { f: other(cfg.f), ai: cfg.lv }] });
+  mode = 'play'; paused = false; sel = []; tip = 0; onlyMove = false; sig = ''; alertT = warT = -99; toastT = 0;
+  document.documentElement.style.setProperty('--me', FACTIONS[me().f].color);
+  R.load(sim); mini.base = null;
+  const hq = sim.mine(0, e => e.k === 'b')[0];
+  R.look.x = hq ? hq.x : N / 2; R.look.z = hq ? hq.y + 3 : N / 2; R.look.d = R.w < R.h ? 25 : 22;
+  $('menu').hidden = true; $('modal').hidden = true; $('hud').hidden = false;
+  drawPanel(); layout();
+}
+const me = () => sim.s.players[0];
+
+// ---------- selección y órdenes ----------
+function select(list, center) {
+  sel = list.filter(e => e && !e.dead);
+  R.sel = new Set(sel.map(e => e.id)); sig = '';
+  if (center && sel.length) { R.look.x = sel.reduce((a, e) => a + e.x, 0) / sel.length; R.look.z = sel.reduce((a, e) => a + e.y, 0) / sel.length + 1; }
+}
+const mineSel = () => sel.filter(e => e.own === 0 && e.k === 'u');
+
+function pick(sx, sy) {
+  let best = null, bd = 1e9;
+  const u = Math.abs(R.toScreen(R.look.x + 1, R.look.z)[0] - R.toScreen(R.look.x, R.look.z)[0]);      // píxeles por casilla
+  for (const e of sim.s.ents) if (e.k === 'u' && (e.own === 0 || sim.visible(e))) {
+    const [x, y] = R.toScreen(e.x, e.y, 0.5), d = Math.hypot(x - sx, y - sy);
+    if (d < Math.max(24, u * 0.75) && d < bd) { bd = d; best = e; }
+  }
+  const [gx, gy] = R.toGround(sx, sy);
+  if (best && bd < u * 0.55) return { e: best };
+  for (const dy of [0, 0.8, 1.7]) for (const e of sim.s.ents) if (e.size && (e.own === 0 || e.seen) && gx > e.tx - 0.1 && gx < e.tx + e.size + 0.1 && gy + dy > e.ty && gy + dy < e.ty + e.size + 0.1 && (dy < 1 || e.size > 1)) return { e };
+  if (best) return { e: best };
+  for (const dy of [0, 0.7]) { const X = Math.floor(gx), Y = Math.floor(gy + dy); if (X >= 0 && Y >= 0 && X < N && Y < N && sim.s.wood[idx(X, Y)] && sim.s.vis[idx(X, Y)]) return { tile: idx(X, Y), x: X + 0.5, y: Y + 0.5 }; }
+  return { x: Math.max(0.5, Math.min(N - 0.5, gx)), y: Math.max(0.5, Math.min(N - 0.5, gy)) };
+}
+
+function command(t) {                                       // devuelve true si había a quién ordenar
+  const us = mineSel(), ws = us.filter(u => u.type === 'worker');
+  if (us.length) {
+    if (t.e && t.e.own === 1) { sim.attack(us, t.e); R.ping(t.e.x, t.e.y, '#ff5a4a'); }
+    else if (t.e && t.e.k === 'v') { if (ws.length) sim.gather(ws, 'amber', t.e.id); const r = us.filter(u => u.type !== 'worker'); if (r.length) sim.move(r, t.e.x, t.e.y + 2, true); R.ping(t.e.x, t.e.y, '#ffd15a'); }
+    else if (t.tile !== undefined) { if (ws.length) sim.gather(ws, 'wood', t.tile); const r = us.filter(u => u.type !== 'worker'); if (r.length) sim.move(r, t.x, t.y, true); R.ping(t.x, t.y, '#ffd15a'); }
+    else if (t.e && t.e.k === 'b' && ws.length) {
+      if (t.e.prog < 1 || t.e.hp < t.e.max) sim.build(ws, t.e);
+      else if (BUILDINGS[t.e.type].drop && ws.some(w => w.carry)) ws.forEach(w => { if (w.carry) sim.order(w, { t: 'gather', res: w.carry.r, tile: null, id: null, ph: 'ret', drop: t.e.id }); });
+      else return false;
+      R.ping(t.e.x, t.e.y, '#7dffb0');
+    } else if (t.x !== undefined) { sim.move(us, t.x, t.y, !onlyMove); R.ping(t.x, t.y, onlyMove ? '#ffffff' : '#7dffb0'); }
+    else return false;
+    snd.play('go');
+    return true;
+  }
+  const b = sel[0];
+  if (b && b.own === 0 && b.k === 'b' && b.prog >= 1 && (b.type === 'hq' || b.type === 'barracks') && !(t.e && t.e.k !== 'v')) {
+    b.rally = t.tile !== undefined ? { x: t.x, y: t.y, tile: t.tile, res: 'wood' } : t.e ? { x: t.e.x, y: t.e.y, id: t.e.id, res: 'amber' } : { x: t.x, y: t.y };
+    R.ping(b.rally.x, b.rally.y, '#ffd15a'); toast('Las nuevas tropas irán aquí'); snd.play('go');
+    return true;
+  }
+  return false;
+}
+function tapAt(sx, sy, forced) {
+  if (placing) { const [x, y] = R.toGround(sx, sy); movePlacing(x, y); return; }
+  const t = pick(sx, sy);
+  if (forced) { command(t); return; }
+  if (t.e && t.e.own === 0 && t.e.k === 'u') { select([t.e]); snd.play('tap'); return; }
+  if (command(t)) return;
+  if (t.e) { select([t.e]); snd.play('tap'); } else if (!mineSel().length) select([]);
+}
+function onScreen(e) { const [x, y] = R.toScreen(e.x, e.y); return x > 0 && y > 0 && x < R.w && y < R.h - $('bottom').offsetHeight; }
+function sameType(sx, sy) { const t = pick(sx, sy); if (t.e && t.e.own === 0 && t.e.k === 'u') { select(sim.mine(0, e => e.k === 'u' && e.type === t.e.type && onScreen(e))); snd.play('tap'); return true; } return false; }
+function boxSelect(x0, y0, x1, y1) {
+  const [a, b, c, d] = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+  let l = sim.mine(0, e => { if (e.k !== 'u') return false; const [x, y] = R.toScreen(e.x, e.y, 0.4); return x > a && x < c && y > b && y < d; });
+  if (l.some(e => e.type !== 'worker')) l = l.filter(e => e.type !== 'worker');       // si hay soldados, deja a los obreros en paz
+  if (l.length) { select(l); snd.play('tap'); }
+  setBoxMode(false);
+}
+function setBoxMode(on) { input.boxMode = on; $('qBox').classList.toggle('on', on); if (on) toast('Arrastra el dedo para rodear a tus tropas'); }
+
+// ---------- construir ----------
+function startPlacing(type) {
+  const d = BUILDINGS[type];
+  if (!sim.unlocked(0, type)) return deny(`Antes necesitas: ${NAMES[me().f][d.needs][0]}`);
+  if (!sim.affords(0, d)) return deny(lack(d));
+  const s = d.size, w = mineSel()[0] || R.look;
+  const cx = w.x, cy = w.y ?? w.z;
+  let best = [Math.round(cx), Math.round(cy)], bd = 1e9;
+  for (let y = 0; y < N - s; y++) for (let x = 0; x < N - s; x++) { const q = Math.hypot(x + s / 2 - cx, y + s / 2 - cy - 1); if (q < bd && q > s * 0.6 && sim.canPlace(0, type, x, y)) { bd = q; best = [x, y]; } }
+  placing = { type, s, tx: best[0], ty: best[1] };
+  R.setGhost({ f: me().f, type });
+  R.look.x = placing.tx + s / 2; R.look.z = placing.ty + s / 2 + 1.5;
+  $('placing').hidden = false; $('bottom').style.visibility = 'hidden';
+  updateGhost();
+}
+function movePlacing(x, y) { placing.tx = Math.max(0, Math.min(N - placing.s, Math.round(x - placing.s / 2))); placing.ty = Math.max(0, Math.min(N - placing.s, Math.round(y - placing.s / 2))); updateGhost(); }
+function updateGhost() {
+  const ok = sim.canPlace(0, placing.type, placing.tx, placing.ty);
+  R.moveGhost(placing.tx, placing.ty, ok); $('pYes').disabled = !ok;
+  $('placing').firstElementChild.textContent = ok ? `${NAMES[me().f][placing.type][0]}: arrástrala o toca otro sitio` : 'Aquí no cabe. Busca un hueco libre';
+}
+function endPlacing() { placing = null; R.setGhost(null); $('placing').hidden = true; $('bottom').style.visibility = ''; }
+function confirmPlacing() {
+  let ws = mineSel().filter(u => u.type === 'worker');
+  if (!ws.length) ws = sim.mine(0, e => e.type === 'worker').slice(0, 1);
+  if (sim.place(0, placing.type, placing.tx, placing.ty, ws)) { snd.play('place'); endPlacing(); }
+  else { deny(sim.affords(0, BUILDINGS[placing.type]) ? 'Aquí no cabe' : lack(BUILDINGS[placing.type])); updateGhost(); }
+}
+const lack = c => { const p = me(), a = c.amber - p.amber, w = c.wood - p.wood; return 'Te falta ' + [a > 0 && `${Math.ceil(a)} de ámbar`, w > 0 && `${Math.ceil(w)} de madera`].filter(Boolean).join(' y '); };
+const deny = m => { toast(m, true); snd.play('no'); };
+
+// ---------- panel ----------
+const IC = {
+  fight: '<svg viewBox="0 0 24 24"><path d="M3 3l9 9-2 2-7-7zm18 0v4l-9 9 2 2-2 2-3-3-4 4-2-2 4-4-3-3 2-2 2 2 9-9z"/></svg>',
+  stop: '<svg viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M5 7h14l-1 14H6zM9 3h6l1 2h4v1H4V5h4z"/></svg>',
+};
+const cost = c => `<em>${c.amber ? `<u><img alt="ámbar" src="${img.amber}">${c.amber}</u>` : ''}${c.wood ? `<s><img alt="madera" src="${img.wood}">${c.wood}</s>` : ''}</em>`;
+function drawPanel() {
+  sel = sel.filter(e => !e.dead);
+  if (R.sel.size !== sel.length) R.sel = new Set(sel.map(e => e.id));
+  const p = me(), f = p.f, a = sel[0], nm = NAMES[f];
+  const can = c => (sim.affords(0, c) ? 1 : 0);
+  const key = !a ? 'none' : [sel.map(e => e.id).join(), a.k, a.own, a.prog < 1, onlyMove, a.q && a.q.join(), BUILD_ORDER.map(t => can(BUILDINGS[t]) + '' + +sim.unlocked(0, t)).join(''), Object.values(UNITS).map(can).join(''), p.atk, p.arm, can(sim.upCost(0, 'atk')), can(sim.upCost(0, 'arm'))].join('|');
+  if (key !== sig) {
+    sig = key;
+    const info = $('info'), acts = $('acts'), sc = acts.scrollLeft;
+    info.innerHTML = ''; acts.innerHTML = '';
+    const add = (html, fn, cls = '') => { const b = el('button', 'act ' + cls, html); b.onclick = () => { fn(); sig = ''; drawPanel(); }; acts.append(b); return b; };
+    if (!a) {
+      info.append(el('div', '', '<b>Nada seleccionado</b><small>Toca una tropa o un edificio. Arrastra para moverte y pellizca para acercar.</small>'));
+    } else {
+      const own = a.own === 0, F = a.k === 'v' ? null : sim.s.players[a.own].f, one = sel.length === 1;
+      const T = a.k === 'v' ? ['Veta de ámbar', ''] : NAMES[F][a.type];
+      const im = el('img'); im.alt = ''; im.src = a.k === 'v' ? img.vein : img[F + '.' + a.type];
+      info.append(im, el('div', '', `<b>${one ? T[0] : sel.length + ' tropas'}</b><small></small>`));
+      const x = el('button', 'x', '×'); x.setAttribute('aria-label', 'Quitar selección'); x.onclick = () => { select([]); drawPanel(); }; info.append(x);
+      if (own && a.k === 'u') {
+        const types = [...new Set(sel.map(e => e.type))];
+        if (types.length > 1) for (const t of types) { const l = sel.filter(e => e.type === t); add(`<img alt="" src="${img[f + '.' + t]}"><span>${nm[t][0]}</span><i>${l.length}</i>`, () => select(l)); }
+        else if (a.type === 'worker') for (const t of BUILD_ORDER) add(`<img alt="" src="${img[f + '.' + t]}"><span>${nm[t][0]}</span>${cost(BUILDINGS[t])}`, () => startPlacing(t), sim.unlocked(0, t) && can(BUILDINGS[t]) ? '' : 'off').title = nm[t][1];
+        if (sel.some(e => e.type !== 'worker')) add(`${IC.fight}<span>${onlyMove ? 'Solo moverse' : 'Avanzar y luchar'}</span>`, () => { onlyMove = !onlyMove; toast(onlyMove ? 'Irán sin pararse a luchar' : 'Lucharán con quien encuentren'); }, onlyMove ? '' : 'on');
+        add(`${IC.stop}<span>Parar</span>`, () => sel.forEach(u => sim.order(u, { t: 'idle' })));
+      } else if (own && a.k === 'b') {
+        if (a.prog >= 1) {
+          for (const t of Object.keys(UNITS)) if (UNITS[t].from === a.type) add(`<img alt="" src="${img[f + '.' + t]}"><span>${nm[t][0]}</span>${cost(UNITS[t])}`, () => {
+            const r = sim.train(a, t);
+            if (r) deny(r === 'cost' ? lack(UNITS[t]) : r === 'needs' ? `Antes necesitas: ${nm[UNITS[t].needs][0]}` : 'La cola está llena');
+            else { snd.play('tap'); if (p.pop >= p.cap) toast('No hay sitio: construye ' + nm.house[0], true); }
+          }, can(UNITS[t]) && sim.unlocked(0, t) ? '' : 'off').title = nm[t][1];
+          if (a.type === 'forge') for (const t of ['atk', 'arm']) { const mx = p[t] >= UPGRADES[t].max, c = sim.upCost(0, t); add(`<img alt="" src="${img[f + (t === 'atk' ? '.melee' : '.hq')]}"><span>${nm[t][0]}</span><i>${p[t]}/${UPGRADES[t].max}</i>${mx ? '<em>Máximo</em>' : cost(c)}`, () => { const r = sim.train(a, t); if (r) deny(r === 'cost' ? lack(c) : r === 'max' ? 'Ya está en marcha o al máximo' : 'La cola está llena'); else snd.play('tap'); }, mx || !can(c) ? 'off' : '').title = nm[t][1]; }
+          a.q.forEach((t, i) => add(`<img alt="" src="${img[f + '.' + (UPGRADES[t] ? 'forge' : t)]}"><span>${i ? 'En cola' : 'En marcha'}</span><em>Anular</em>${i ? '' : '<div class="bar"></div>'}`, () => sim.unqueue(a, i), 'q'));
+        }
+        if (a.type !== 'hq' || sim.mine(0, e => e.type === 'hq').length > 1) add(`${IC.trash}<span>${a.prog < 1 ? 'Cancelar obra' : 'Derribar'}</span>`, () => ask(a.prog < 1 ? '¿Cancelar la obra?' : '¿Derribar el edificio?', a.prog < 1 ? 'Recuperas tres cuartas partes del coste.' : 'No se recuperan los recursos.', () => { if (!a.dead) sim.demolish(a); }));
+      }
+    }
+    acts.scrollLeft = sc;
+    acts.hidden = !acts.children.length;
+    layout();
+  }
+  if (a) {
+    const sm = $('info').querySelector('small'), hp = `Vida ${Math.ceil(a.hp)}/${a.max}`;
+    let t;
+    if (a.k === 'v') t = a.amt ? `Quedan ${a.amt} de ámbar` : 'Casi agotada: rinde muy poco';
+    else if (sel.length > 1) t = 'Toca el terreno, un enemigo o un recurso';
+    else if (a.k === 'b' && a.prog < 1) t = `En obras: ${Math.floor(a.prog * 100)} %`;
+    else if (a.k === 'b') t = `${hp}. ${NAMES[sim.s.players[a.own].f][a.type][1]}`;
+    else { const q = sim.s.players[a.own]; t = `${hp}. Daño ${UNITS[a.type].dmg + (a.type === 'worker' ? 0 : q.atk * 2)}. ${NAMES[q.f][a.type][1]}`; }
+    if (sm && sm.textContent !== t) sm.textContent = t;
+    const bar = $('acts').querySelector('.bar');
+    if (bar && a.q && a.q.length) bar.style.width = (100 * a.qt) / (UPGRADES[a.q[0]] || UNITS[a.q[0]]).time + '%';
+  }
+}
+let idleI = 0;
+function drawHud() {
+  const p = me(), set = (id, v) => { if ($(id).textContent !== v) $(id).textContent = v; };
+  set('rA', '' + Math.floor(p.amber)); set('rW', '' + Math.floor(p.wood)); set('rP', `${p.pop}/${p.cap}`);
+  $('rP').parentNode.classList.toggle('low', p.pop >= p.cap);
+  const us = sim.mine(0, e => e.k === 'u'), idle = us.filter(u => u.type === 'worker' && u.o.t === 'idle').length, army = us.filter(u => u.type !== 'worker').length;
+  $('qIdle').lastElementChild.textContent = idle || ''; $('qArmy').lastElementChild.textContent = army || '';
+  drawPanel(); drawTip(us, army);
+}
+
+// ---------- consejos ----------
+const TIPS = [
+  [n => `Pulsa «Ociosos» para elegir a un ${n.worker[0]} y luego toca la veta de ámbar.`, us => us.some(u => u.o.t === 'gather' && u.o.res === 'amber')],
+  [n => `Ahora manda a otro ${n.worker[0]} a talar: elígelo y toca un árbol.`, us => us.some(u => u.o.t === 'gather' && u.o.res === 'wood')],
+  [n => `Toca tu edificio principal (${n.hq[0]}) y saca más obreros.`, us => us.filter(u => u.type === 'worker').length >= 6],
+  [n => `Con un obrero elegido, construye: ${n.house[0]}. Da sitio para más tropas.`, () => sim.mine(0, e => e.type === 'house').length > 0],
+  [n => `Construye: ${n.barracks[0]}. De ahí salen tus soldados.`, () => sim.mine(0, e => e.type === 'barracks' && e.prog >= 1).length > 0],
+  [n => `Entrena al menos 6 soldados: mezcla ${n.melee[0]} y ${n.ranged[0]}.`, (us, a) => a >= 6],
+  [() => 'La base rival está arriba a la derecha. Pulsa «Tropas» y toca allí en el minimapa y en el terreno. Ganas al destruir todos sus edificios.', () => sim.s.ents.some(e => e.own === 1 && e.k === 'b' && e.seen)],
+];
+function drawTip(us, army) {
+  while (tip < TIPS.length && TIPS[tip][1](us, army)) tip++;
+  const on = cfg.tips && tip < TIPS.length && !placing;
+  $('tip').hidden = !on;
+  if (on) { const t = TIPS[tip][0](NAMES[me().f]), q = $('tip').firstElementChild; if (q.textContent !== t) q.textContent = t; }
+}
+let toastT = 0;
+function toast(m, bad) { const t = $('toast'); t.textContent = m; t.className = 'on' + (bad ? ' bad' : ''); toastT = performance.now() + 2600; }
+
+// ---------- minimapa ----------
+const mini = { base: null };
+function drawMini() {
+  const c = $('mini'), x = c.getContext('2d'), W = c.width, k = W / N, s = sim.s;
+  x.drawImage(R.mapImage, 0, 0, W, W);
+  if (!mini.base) { mini.base = document.createElement('canvas'); mini.base.width = mini.base.height = N; mini.im = mini.base.getContext('2d').createImageData(N, N); }
+  const D = mini.im.data;
+  for (let i = 0; i < N * N; i++) {
+    const v = s.vis[i], w = s.terr[i] === 1, t = s.wood[i] > 0, o = i * 4;
+    if (!v) { D[o] = 12; D[o + 1] = 26; D[o + 2] = 32; D[o + 3] = 255; }
+    else { const m = v === 2 ? 1 : 0.55; D[o] = (w ? 40 : 38) * m; D[o + 1] = (w ? 140 : 84) * m; D[o + 2] = (w ? 160 : 56) * m; D[o + 3] = w || t ? 235 : v === 2 ? 0 : 110; }
+  }
+  mini.base.getContext('2d').putImageData(mini.im, 0, 0);
+  x.imageSmoothingEnabled = false; x.drawImage(mini.base, 0, 0, W, W);
+  for (const e of s.ents) {
+    if (e.own !== 0 && !(e.k === 'u' ? sim.visible(e) : e.seen)) continue;
+    x.fillStyle = e.k === 'v' ? '#ffc04d' : e.own ? '#ff4636' : '#ffffff';
+    const r = e.size ? e.size * k : 5;
+    x.fillRect(e.x * k - r / 2, e.y * k - r / 2, r, r);
+  }
+  if (sim.s.tick - alertT * TPS < 60 && mini.al) { x.strokeStyle = '#ff4636'; x.lineWidth = 4; x.beginPath(); x.arc(mini.al[0] * k, mini.al[1] * k, 12 + (s.tick % 20), 0, 7); x.stroke(); }
+  x.strokeStyle = '#fff'; x.lineWidth = 2; x.beginPath();
+  const bh = R.h - $('bottom').offsetHeight;
+  [[0, 0], [R.w, 0], [R.w, bh], [0, bh]].forEach(([a, b], i) => { const [X, Y] = R.toGround(a, b); x[i ? 'lineTo' : 'moveTo'](X * k, Y * k); }); x.closePath(); x.stroke();
+}
+const miniGo = e => { if (!e.buttons) return; const r = $('mini').getBoundingClientRect(); R.look.x = ((e.clientX - r.left) / r.width) * N; R.look.z = ((e.clientY - r.top) / r.height) * N; };
+$('mini').addEventListener('pointerdown', e => { $('mini').setPointerCapture(e.pointerId); miniGo(e); });
+$('mini').addEventListener('pointermove', miniGo);
+
+// ---------- sucesos de la simulación ----------
+function react(quiet) {
+  const t = sim.s.tick / TPS;
+  for (const e of sim.events) {
+    if (e.type === 'over') { if (mode === 'play') finish(e.win === 0); continue; }
+    if (e.type === 'tree') R.fellTree(e.tile);
+    if (quiet) continue;
+    const x = e.x ?? (e.tile % N), y = e.y ?? (e.tile / N) | 0, vis = e.own === 0 || sim.s.vis[idx(Math.max(0, Math.min(N - 1, x | 0)), Math.max(0, Math.min(N - 1, y | 0)))] === 2;
+    if (e.type === 'built' && e.own === 0) { toast(`${NAMES[me().f][e.u][0]}: obra terminada`); snd.play('built'); const b = sim.get(e.id); if (b) b.t1 = clock; }
+    if (e.type === 'upgrade' && e.own === 0) { toast(`${NAMES[me().f][e.up][0]}: mejora lista`); snd.play('built'); }
+    if (e.type === 'dry' && vis) toast('Una veta de ámbar está casi agotada: busca otra');
+    if (e.type === 'spawn' && e.own === 0) snd.play('spawn');
+    if (e.type === 'hit' && e.own === 0 && t - alertT > 14 && !onScreen(e)) { alertT = t; mini.al = [x, y]; toast(e.k === 'b' ? '¡Atacan tu base!' : '¡Atacan a tus tropas!', true); snd.play('alert'); }
+    if (e.type === 'hit' && vis) warT = t;
+    if (!vis) continue;
+    const d = Math.hypot(x - R.look.x, y - R.look.z), v = Math.max(0, 1 - d / (R.look.d * 0.9));
+    if (!v) continue;
+    const h = R.height(x, y);
+    switch (e.type) {
+      case 'work': if (e.r === 'wood') { snd.play('chop', v * 0.7); R.burst(e.tx, e.ty, h + 0.5, 4, ['#c08a52', '#8a5a36', '#5b9a4e'], 1.3, 0.055); } else if (e.r === 'amber') { snd.play('mine', v * 0.7); R.burst((x + e.tx) / 2, (y + e.ty) / 2, h + 0.5, 4, ['#ffb52e', '#ffe07a', '#8f8c86'], 1.3, 0.055); } else { snd.play('hammer', v * 0.7); R.burst(x, y, h + 0.5, 2, ['#d9c9b0', '#a5805c'], 1, 0.05); } break;
+      case 'hit': snd.play('hit', v); R.burst(x, y, h + 0.6, 4, e.f === 'cendra' ? ['#ff9a2b', '#ffd15a'] : ['#a8fff4', '#ffffff'], 1.8, 0.055); break;
+      case 'shoot': snd.play('shoot', v); break;
+      case 'boom': snd.play('boom', v); R.shake = Math.max(R.shake || 0, 0.18 * v); R.burst(x, y, 0.4, 16, e.f === 'cendra' ? ['#ff9a2b', '#ffd15a', '#5a4a42'] : ['#a8fff4', '#39c9c4', '#f4ece4'], 3, 0.12, 3); break;
+      case 'die': { const big = e.k === 'b'; snd.play(big ? 'boom' : 'fall', v); if (big) R.shake = 0.35 * v; R.burst(x, y, h + (big ? 1 : 0.5), big ? 46 : 12, e.f === 'cendra' ? ['#cf6237', '#9c3d22', '#ff9a2b', '#f0d7a4'] : ['#f4ece4', '#22b0a6', '#f47a6c'], big ? 3.6 : 2, big ? 0.17 : 0.1, big ? 4 : 2.6, 6, big ? 1.3 : 0.8); break; }
+      case 'tree': snd.play('fall', v * 0.6); break;
+    }
+  }
+  sim.events.length = 0;
+}
+
+// ---------- ventanas ----------
+function modal(html, btns) {
+  const c = $('modal').firstElementChild; c.innerHTML = html;
+  for (const [t, fn, cls] of btns) { const b = el('button', cls || 'big', t); b.onclick = () => fn(b); c.append(b); }
+  $('modal').hidden = false;
+}
+const close = () => { $('modal').hidden = true; paused = false; };
+function ask(h, p, yes) { paused = true; modal(`<h2>${h}</h2><p>${p}</p>`, [['Sí', () => { close(); yes(); }], ['No', close, 'big alt']]); }
+function pauseMenu() {
+  if (mode !== 'play') return;
+  paused = true; autosave();
+  const oo = (v, l) => `<span>${l}</span><b>${v}</b>`, sn = v => (v ? 'Sí' : 'No'), G3 = { auto: 'Automáticos', alto: 'Altos', bajo: 'Ligeros' };
+  const again = () => { save(); pauseMenu(); };
+  modal('<h2>Pausa</h2>', [
+    [oo('×' + cfg.speed, 'Velocidad'), () => { cfg.speed = cfg.speed === 1 ? 1.5 : cfg.speed === 1.5 ? 2 : 1; again(); }, 'opt'],
+    [oo(sn(cfg.sfx), 'Efectos'), () => { cfg.sfx = snd.sfx = !cfg.sfx; again(); }, 'opt'],
+    [oo(sn(cfg.music), 'Música'), () => { cfg.music = snd.music = !cfg.music; again(); }, 'opt'],
+    [oo(sn(cfg.tips), 'Consejos'), () => { cfg.tips = !cfg.tips; again(); }, 'opt'],
+    [oo(G3[cfg.gfx], 'Gráficos'), () => { cfg.gfx = cfg.gfx === 'auto' ? 'alto' : cfg.gfx === 'alto' ? 'bajo' : 'auto'; R.setQuality(cfg.gfx === 'bajo' ? 0.6 : 1); again(); }, 'opt'],
+    ['Seguir jugando', close], ['Guardar y salir', () => { autosave(); showMenu(); }, 'big alt'],
+  ]);
+}
+function finish(win) {
+  mode = 'end'; store.del('save'); endPlacing(); snd.play(win ? 'win' : 'lose'); R.u.uFogOn.value = win ? 1 : 0;
+  const [a, b] = sim.s.players, m = Math.floor(sim.s.tick / TPS / 60), row = (l, k) => `<dt>${l}</dt><dd>${a.stats[k]}</dd><dd>${b.stats[k]}</dd>`;
+  setTimeout(() => modal(`<h2>${win ? 'Victoria' : 'Derrota'}</h2><p>${win ? 'El valle es tuyo.' : 'Tu base ha caído.'} La partida ha durado ${m} min.</p><dl><dt></dt><dd>Tú</dd><dd>Rival</dd>${row('Tropas entrenadas', 'trained')}${row('Bajas causadas', 'kills')}${row('Ámbar extraído', 'amber')}${row('Madera talada', 'wood')}</dl>`,
+    [['Jugar otra vez', () => start()], ['Volver al inicio', showMenu, 'big alt']]), 1400);
+}
+function autosave() { if (mode === 'play' && sim.s.over === null) store.set('save', sim.s); }
+
+// ---------- arranque y bucle ----------
+const input = new Input($('game'), $('box'), R, G, { active: () => mode === 'play' && !paused, unlock: () => snd.unlock(), endBox: () => setBoxMode(false) });
+function layout() { document.documentElement.style.setProperty('--bh', $('bottom').offsetHeight + 'px'); }
+addEventListener('resize', () => { R.resize(innerWidth, innerHeight); layout(); });
+$('play').onclick = () => { snd.unlock(); store.del('save'); start(); };
+$('resume').onclick = () => { snd.unlock(); try { start(Sim.load(store.get('save'))); } catch (e) { console.error(e); store.del('save'); showMenu(); } };
+$('pause').onclick = pauseMenu;
+$('pYes').onclick = confirmPlacing; $('pNo').onclick = endPlacing;
+$('tip').lastElementChild.onclick = () => { cfg.tips = false; save(); toast('Puedes volver a activarlos en Pausa'); };
+$('qBase').onclick = () => { const h = sim.mine(0, e => e.type === 'hq')[0] || sim.mine(0, e => e.k === 'b')[0]; if (h) select([h], true); snd.play('tap'); };
+$('qArmy').onclick = () => { const l = sim.mine(0, e => e.k === 'u' && e.type !== 'worker'); if (l.length) { select(l); snd.play('tap'); } else toast('Aún no tienes soldados'); };
+$('qIdle').onclick = () => { const l = sim.mine(0, e => e.type === 'worker' && e.o.t === 'idle'); if (l.length) { select([l[idleI++ % l.length]], true); snd.play('tap'); } else toast('Todos los obreros están trabajando'); };
+$('qBox').onclick = () => setBoxMode(!input.boxMode);
+addEventListener('keydown', e => { if (e.key === 'Escape') { if (placing) endPlacing(); else if (mode === 'play') paused ? close() : pauseMenu(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { autosave(); snd.pause(true); if (mode === 'play' && !paused) pauseMenu(); } else snd.pause(false); });
+addEventListener('pagehide', autosave);
+
+let last = 0, acc = 0, clock = 0, hudT = 0, saveT = 0, slow = 0, frames = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  const raw = (now - last) / 1000, dt = Math.min(0.1, raw); last = now; clock += dt;
+  if (mode === 'menu') {
+    const wide = R.w > R.h;
+    R.maxD = 60; R.look.x = 31.5 + Math.sin(clock * 0.12) * 1.6 + (wide ? 5 : 0); R.look.z = (wide ? 32 : 39.5) + Math.cos(clock * 0.09) * 0.7; R.look.d = wide ? 24 : 36;
+    R.frame(1, dt, clock);
+    return;
+  }
+  R.maxD = 38;
+  if (!paused) {
+    acc += dt * cfg.speed;
+    let n = 0;
+    while (acc >= DT && n++ < 6) { sim.step(); stepAI(sim); acc -= DT; }
+    if (n > 6) acc = 0;
+    react(); input.update(dt);
+    if ((saveT += dt) > 15) { saveT = 0; autosave(); }
+  }
+  R.frame(paused ? 1 : Math.min(1, acc / DT), paused ? 0 : dt, clock);
+  if ((hudT += dt) > 0.12) { hudT = 0; drawHud(); drawMini(); if (toastT && performance.now() > toastT) { $('toast').className = ''; toastT = 0; } snd.tickMusic(me().f, sim.s.tick / TPS - warT < 6); }
+  // si el móvil va justo, baja la resolución
+  if (cfg.gfx === 'auto' && !paused && raw < 0.5) { slow += raw; if (++frames === 90) { if (slow / 90 > 0.03 && R.quality > 0.55) R.setQuality(R.quality - 0.2); slow = frames = 0; } }
+}
+function boot(data) {
+  try { img = R.portraits(); } catch (e) { $('load').innerHTML = '<b>Brasa y Marea</b><span>Este navegador no puede mostrar gráficos 3D. Prueba con Chrome o Safari actualizados.</span>'; throw e; }
+  $('iA').src = img.amber; $('iW').src = img.wood;
+  R.quality = cfg.gfx === 'bajo' ? 0.6 : 1;
+  R.resize(innerWidth, innerHeight);
+  snd.sfx = cfg.sfx; snd.music = cfg.music;
+  if (data && data.save) start(Sim.load(data.save)); else showMenu();
+  $('load').remove();
+  requestAnimationFrame(t => { last = t; loop(t); });
+}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => (mode === 'play' && sim.s.over === null ? { save: sim.s } : {}));
+if (hot?.ready) hot.ready(boot); else boot(hot?.data);

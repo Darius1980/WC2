@@ -1,0 +1,555 @@
+// Simulación pura: no sabe nada de gráficos, así que se puede probar en Node.
+// Todo lo que vive en `this.s` es JSON simple y sirve tal cual como partida guardada.
+import { N, DT, TPS, POP_MAX, UNITS, BUILDINGS, UPGRADES } from './data.js';
+import { makeMap, idx, GRASS, SAND, WATER, ROCK, START } from './map.js';
+import { findPath, clearLine } from './path.js';
+
+const REACH = 1.1;            // distancia a la que un obrero alcanza lo que trabaja
+const LOAD = 8;
+const inMap = (x, y) => x >= 0 && y >= 0 && x < N && y < N;
+
+export class Sim {
+  constructor(state) {
+    this.s = state;
+    this.events = [];
+    this.occ = new Int32Array(N * N);
+    this.byId = new Map();
+    for (const e of state.ents) this.index(e);
+    this.blocked = (x, y) => {
+      if (!inMap(x, y)) return true;
+      const i = idx(x, y), t = this.s.terr[i];
+      return t === WATER || t === ROCK || this.s.wood[i] > 0 || this.occ[i] !== 0;
+    };
+  }
+
+  static create({ map = 'vado', seed = 1, players }) {
+    const m = makeMap(map, seed);
+    const sim = new Sim({
+      v: 1, map, seed: m.seed, tick: 0, nid: 1, over: null,
+      terr: m.terr, wood: m.wood, ents: [], proj: [],
+      vis: new Array(N * N).fill(0),
+      players: players.map(p => ({
+        f: p.f, ai: p.ai || null, amber: 300, wood: 220, cap: 0, pop: 0,
+        atk: 0, arm: 0, mem: {}, stats: { kills: 0, lost: 0, amber: 0, wood: 0, trained: 0 },
+      })),
+    });
+    for (const [x, y, n] of m.veins) sim.add({ k: 'v', x: x + 1, y: y + 1, tx: x, ty: y, size: 2, amt: n, max: n });
+    players.forEach((p, o) => {
+      const [cx, cy] = START[o];
+      sim.addBuilding(o, 'hq', cx - (o ? 1 : 2), cy - (o ? 1 : 2), true);
+      for (let i = 0; i < 4; i++) sim.addUnit(o, 'worker', cx + (o ? 0.5 : -0.5) + (o ? -1 : 1) * (i % 2) * 1.1, cy + (o ? -1 : 1) * (4 + (i >> 1)) + 0.5);
+    });
+    sim.recount();
+    sim.updateVis();
+    return sim;
+  }
+
+  save() { return JSON.stringify(this.s); }
+  static load(json) { return new Sim(typeof json === 'string' ? JSON.parse(json) : json); }
+
+  // ---------- entidades ----------
+  index(e) {
+    this.byId.set(e.id, e);
+    if (e.size) for (let j = 0; j < e.size; j++) for (let i = 0; i < e.size; i++) this.occ[idx(e.tx + i, e.ty + j)] = e.id;
+  }
+  add(e) { e.id = this.s.nid++; this.s.ents.push(e); this.index(e); return e; }
+  get(id) { return this.byId.get(id); }
+
+  addUnit(own, type, x, y) {
+    const p = this.s.players[own];
+    const hp = UNITS[type].hp + (type === 'melee' && p.f === 'cendra' ? 5 : 0);
+    return this.add({ k: 'u', type, own, x, y, px: x, py: y, a: own ? 0.8 : -2.3, hp, max: hp, cd: 0, o: { t: 'idle' }, carry: null, hitT: -999, atkT: -999, burn: 0 });
+  }
+  addBuilding(own, type, tx, ty, done) {
+    const d = BUILDINGS[type];
+    const b = this.add({ k: 'b', type, own, tx, ty, size: d.size, x: tx + d.size / 2, y: ty + d.size / 2, hp: done ? d.hp : d.hp * 0.1, max: d.hp, prog: done ? 1 : 0, cd: 0, q: [], qt: 0, rally: null, hitT: -999, burn: 0, seen: own === 0 });
+    for (const u of this.s.ents) if (u.k === 'u' && this.blocked(Math.floor(u.x), Math.floor(u.y))) this.unstick(u);
+    return b;
+  }
+  remove(e) {
+    this.byId.delete(e.id);
+    if (e.size) for (let j = 0; j < e.size; j++) for (let i = 0; i < e.size; i++) this.occ[idx(e.tx + i, e.ty + j)] = 0;
+    e.dead = true;
+    this.s.ents.splice(this.s.ents.indexOf(e), 1);
+  }
+  unstick(u) {
+    const f = this.freeNear(u.x, u.y);
+    if (f) { u.x = f[0]; u.y = f[1]; u.path = null; }
+  }
+  freeNear(x, y, max = 12) {
+    const X = Math.floor(x), Y = Math.floor(y);
+    for (let r = 0; r <= max; r++) {
+      let best = null, bd = 1e9;
+      for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
+        if (Math.max(Math.abs(i), Math.abs(j)) !== r || this.blocked(X + i, Y + j)) continue;
+        const d = Math.hypot(X + i + 0.5 - x, Y + j + 0.5 - y);
+        if (d < bd) { bd = d; best = [X + i + 0.5, Y + j + 0.5]; }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  // Distancia desde un punto hasta el borde de una entidad o casilla.
+  gap(x, y, e) {
+    if (e.k === 'u') return Math.hypot(e.x - x, e.y - y) - UNITS[e.type].r;
+    const s = e.size || 1;
+    return Math.hypot(Math.max(e.tx - x, 0, x - e.tx - s), Math.max(e.ty - y, 0, y - e.ty - s));
+  }
+  mine(own, f) { return this.s.ents.filter(e => e.own === own && f(e)); }
+
+  recount() {
+    for (const p of this.s.players) p.cap = p.pop = 0;
+    for (const e of this.s.ents) {
+      if (e.k === 'u') this.s.players[e.own].pop += UNITS[e.type].pop;
+      else if (e.k === 'b' && e.prog >= 1) this.s.players[e.own].cap += BUILDINGS[e.type].pop || 0;
+    }
+    for (const p of this.s.players) p.cap = Math.min(POP_MAX, p.cap);
+  }
+
+  // ---------- órdenes del jugador (y de la IA) ----------
+  has(own, type) { return this.s.ents.some(e => e.k === 'b' && e.own === own && e.type === type && e.prog >= 1); }
+  affords(own, c) { const p = this.s.players[own]; return p.amber >= c.amber && p.wood >= c.wood; }
+  pay(own, c, sign = -1) { const p = this.s.players[own]; p.amber += sign * c.amber; p.wood += sign * c.wood; }
+
+  move(units, x, y, attack) {
+    const spots = this.spread(x, y, units.length);
+    const left = units.slice();
+    for (const [sx, sy] of spots) {
+      if (!left.length) break;
+      let b = 0;
+      for (let i = 1; i < left.length; i++) if (Math.hypot(left[i].x - sx, left[i].y - sy) < Math.hypot(left[b].x - sx, left[b].y - sy)) b = i;
+      const u = left.splice(b, 1)[0];
+      this.order(u, { t: attack && u.type !== 'worker' ? 'amove' : 'move', x: sx, y: sy });
+    }
+  }
+  spread(x, y, n) {
+    const c = this.blocked(Math.floor(x), Math.floor(y)) ? this.freeNear(x, y) || [x, y] : [x, y];
+    const out = [];
+    for (let i = 0; out.length < n && i < n * 6 + 20; i++) {
+      const r = 0.62 * Math.sqrt(i), a = i * 2.39996;
+      const X = c[0] + Math.cos(a) * r * 1.25, Y = c[1] + Math.sin(a) * r * 1.25;
+      if (!this.blocked(Math.floor(X), Math.floor(Y)) && (i === 0 || clearLine(this.blocked, c[0], c[1], X, Y))) out.push([X, Y]);
+    }
+    while (out.length < n) out.push(c);
+    return out;
+  }
+  order(u, o) { u.o = o; u.path = null; u.fails = 0; }
+  attack(units, target) { for (const u of units) this.order(u, { t: 'attack', id: target.id }); }
+  gather(units, res, target) {
+    units.forEach(u => {
+      if (u.type !== 'worker') return;
+      let tile = null, id = null;
+      if (res === 'wood') tile = target; else id = target;
+      this.order(u, { t: 'gather', res, tile, id, ph: u.carry && u.carry.r === res && u.carry.n >= LOAD ? 'ret' : 'go' });
+    });
+    if (res === 'wood' && units.length > 1) {              // reparte leñadores entre árboles vecinos
+      units.slice(1).forEach((u, i) => { if (u.o.res === 'wood') { const t = this.nearTree(target % N + 0.5, ((target / N) | 0) + 0.5, 5, i + 1); if (t !== null) u.o.tile = t; } });
+    }
+  }
+  build(units, b) { for (const u of units) if (u.type === 'worker') this.order(u, { t: 'build', id: b.id }); }
+
+  canPlace(own, type, tx, ty) {
+    const s = BUILDINGS[type].size;
+    for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) {
+      const x = tx + i, y = ty + j;
+      if (this.blocked(x, y) || this.s.terr[idx(x, y)] === SAND) return false;
+      if (own === 0 && !this.s.vis[idx(x, y)]) return false;
+    }
+    // deja pasillo libre junto a las vetas
+    for (const v of this.s.ents) if (v.k === 'v' && v.tx < tx + s + 1 && v.tx + 3 > tx && v.ty < ty + s + 1 && v.ty + 3 > ty) return false;
+    return true;
+  }
+  unlocked(own, type) {
+    const n = (BUILDINGS[type] || UNITS[type] || {}).needs;
+    return !n || this.has(own, n);
+  }
+  place(own, type, tx, ty, workers) {
+    const d = BUILDINGS[type];
+    if (!this.unlocked(own, type) || !this.affords(own, d) || !this.canPlace(own, type, tx, ty)) return null;
+    this.pay(own, d);
+    const b = this.addBuilding(own, type, tx, ty, false);
+    this.build(workers, b);
+    this.emit('place', b);
+    return b;
+  }
+  upCost(own, up) { const l = this.s.players[own][up] + 1; return { amber: UPGRADES[up].amber * l, wood: UPGRADES[up].wood * l }; }
+  train(b, type) {
+    if (b.prog < 1 || b.q.length >= 5) return 'full';
+    if (UPGRADES[type]) {
+      const p = this.s.players[b.own];
+      if (p[type] >= UPGRADES[type].max || b.q.includes(type)) return 'max';
+      const c = this.upCost(b.own, type);
+      if (!this.affords(b.own, c)) return 'cost';
+      this.pay(b.own, c);
+    } else {
+      if (!this.unlocked(b.own, type)) return 'needs';
+      if (!this.affords(b.own, UNITS[type])) return 'cost';
+      this.pay(b.own, UNITS[type]);
+    }
+    b.q.push(type);
+    return null;
+  }
+  unqueue(b, i) {
+    const t = b.q[i];
+    if (!t) return;
+    this.pay(b.own, UPGRADES[t] ? this.upCost(b.own, t) : UNITS[t], 1);
+    b.q.splice(i, 1);
+    if (!i) b.qt = 0;
+  }
+  demolish(b) {
+    if (b.prog < 1) { const d = BUILDINGS[b.type]; this.pay(b.own, { amber: Math.floor(d.amber * 0.75), wood: Math.floor(d.wood * 0.75) }, 1); }
+    this.kill(b, null);
+  }
+
+  // ---------- búsquedas ----------
+  nearTree(x, y, max = 16, skip = 0) {
+    const X = Math.floor(x), Y = Math.floor(y), found = [];
+    for (let j = -max; j <= max; j++) for (let i = -max; i <= max; i++) {
+      const a = X + i, b = Y + j;
+      if (!inMap(a, b) || !this.s.wood[idx(a, b)]) continue;
+      if (this.blocked(a + 1, b) && this.blocked(a - 1, b) && this.blocked(a, b + 1) && this.blocked(a, b - 1)) continue;
+      found.push([Math.hypot(a + 0.5 - x, b + 0.5 - y), idx(a, b)]);
+    }
+    if (!found.length) return null;
+    found.sort((p, q) => p[0] - q[0]);
+    return found[Math.min(skip, found.length - 1)][1];
+  }
+  nearVein(x, y, max = 99) {
+    let best = null, bd = max, poor = null, pd = max;       // primero las que aún rinden bien
+    for (const e of this.s.ents) if (e.k === 'v') {
+      const d = this.gap(x, y, e);
+      if (e.amt > 0) { if (d < bd) { bd = d; best = e; } } else if (d < pd) { pd = d; poor = e; }
+    }
+    return best || poor;
+  }
+  nearDrop(u) {
+    let best = null, bd = 1e9;
+    for (const e of this.s.ents) if (e.k === 'b' && e.own === u.own && e.prog >= 1 && BUILDINGS[e.type].drop) { const d = this.gap(u.x, u.y, e); if (d < bd) { bd = d; best = e; } }
+    return best;
+  }
+  enemyNear(own, x, y, r) {
+    let best = null, bd = 1e9;
+    for (const e of this.s.ents) {
+      if (e.k === 'v' || e.own === own) continue;
+      let d = this.gap(x, y, e);
+      if (d > r) continue;
+      if (e.k === 'b' && e.type !== 'tower') d += 20;        // primero, lo que se defiende
+      else if (e.type === 'worker') d += 3;
+      if (d < bd) { bd = d; best = e; }
+    }
+    return best;
+  }
+
+  // ---------- bucle ----------
+  emit(type, e, extra) { this.events.push({ type, x: e.x, y: e.y, own: e.own, k: e.k, u: e.type, id: e.id, ...extra }); }
+
+  step() {
+    const s = this.s;
+    s.tick++;
+    for (const e of s.ents.slice()) {
+      if (e.dead) continue;
+      if (e.burn > 0) {
+        e.burn -= DT;
+        if (s.tick % 10 === 0) { e.hp -= 1; if (e.hp <= 0) { this.kill(e, 1 - e.own); continue; } }
+      }
+      if (e.k === 'u') this.stepUnit(e); else if (e.k === 'b') this.stepBuilding(e);
+    }
+    this.separate();
+    this.stepProj();
+    if (s.tick % 5 === 0) { this.recount(); this.updateVis(); }
+    if (s.tick % 20 === 0 && s.over === null) {
+      for (const o of [0, 1]) if (!s.ents.some(e => e.k === 'b' && e.own === o)) { s.over = 1 - o; this.events.push({ type: 'over', win: 1 - o }); break; }
+    }
+  }
+
+  stepBuilding(b) {
+    const d = BUILDINGS[b.type], p = this.s.players[b.own];
+    if (b.prog < 1) return;
+    if (b.q.length) {
+      const t = b.q[0], up = UPGRADES[t], time = up ? up.time : UNITS[t].time;
+      b.qt = Math.min(time, b.qt + DT);
+      if (b.qt >= time) {
+        if (up) { p[t]++; b.q.shift(); b.qt = 0; this.emit('upgrade', b, { up: t }); }
+        else if (p.pop + UNITS[t].pop <= p.cap) { b.q.shift(); b.qt = 0; this.spawn(b, t); }
+      }
+    }
+    if (d.dmg) {
+      b.cd -= DT;
+      if (b.cd <= 0) {
+        const e = this.enemyNear(b.own, b.x, b.y, d.range + 1);
+        if (e && (e.k === 'u' || e.type === 'tower')) { b.cd = d.cd; this.shoot(b, e, d.dmg + p.atk * 2, 'ranged', 2); } else b.cd = 0.3;
+      }
+    }
+  }
+  spawn(b, t) {
+    const p = this.s.players[b.own];
+    const aim = b.rally || { x: b.x + (b.own ? -1 : 1), y: b.y + (b.own ? 1 : -1) };
+    const a = Math.atan2(aim.y - b.y, aim.x - b.x), r = b.size * 0.75;
+    const f = this.freeNear(b.x + Math.cos(a) * r, b.y + Math.sin(a) * r) || [b.x, b.y];
+    const u = this.addUnit(b.own, t, f[0], f[1]);
+    p.stats.trained++;
+    p.pop += UNITS[t].pop;
+    if (t === 'worker') {
+      const R = b.rally;
+      if (R && R.tile != null && this.s.wood[R.tile]) this.gather([u], 'wood', R.tile);
+      else if (R && !R.res) this.move([u], R.x, R.y);
+      else { const v = (R && this.get(R.id)) || this.nearVein(b.x, b.y, 14); if (v) this.gather([u], 'amber', v.id); }
+    } else if (b.rally) this.move([u], b.rally.x, b.rally.y, true);
+    this.emit('spawn', u);
+  }
+
+  stepUnit(u) {
+    const d = UNITS[u.type], p = this.s.players[u.own], s = this.s, o = u.o;
+    u.px = u.x; u.py = u.y; u.mv = 0;
+    if (u.cd > 0) u.cd -= DT;
+    if (p.f === 'nacar' && u.hp < u.max && s.tick - Math.max(u.hitT, u.atkT) > 4 * TPS && s.tick % 10 === 0) u.hp = Math.min(u.max, u.hp + 2);
+    const scan = (s.tick + u.id) % 8 === 0;
+    switch (o.t) {
+      case 'idle':
+        if (scan && u.type !== 'worker') {
+          const e = this.enemyNear(u.own, u.x, u.y, d.sight);
+          if (e) this.order(u, { t: 'attack', id: e.id, auto: { t: 'move', x: u.x, y: u.y }, ox: u.x, oy: u.y });
+        }
+        break;
+      case 'move':
+      case 'amove': {
+        if (o.t === 'amove' && scan) {
+          const e = this.enemyNear(u.own, u.x, u.y, d.sight);
+          if (e) { this.order(u, { t: 'attack', id: e.id, auto: { ...o }, ox: u.x, oy: u.y }); break; }
+        }
+        if (this.travel(u, { x0: Math.floor(o.x), y0: Math.floor(o.y), x1: Math.floor(o.x) + 1, y1: Math.floor(o.y) + 1, r: 0 }, [o.x, o.y])) this.order(u, { t: 'idle' });
+        break;
+      }
+      case 'attack': this.doAttack(u, d, p, scan); break;
+      case 'gather': this.doGather(u); break;
+      case 'build': this.doBuild(u); break;
+    }
+  }
+
+  // Avanza por el camino. Devuelve true al terminar (haya llegado o no se pueda más).
+  travel(u, goal, exact) {
+    if (!u.path) {
+      const r = findPath(this.blocked, u.x, u.y, goal, exact);
+      u.path = r.pts; u.pi = 0; u.ok = r.ok; u.st = 0; u.sx = u.x; u.sy = u.y;
+    }
+    if (u.pi >= u.path.length) return true;
+    let left = UNITS[u.type].spd * DT;
+    while (left > 0 && u.pi < u.path.length) {
+      const [tx, ty] = u.path[u.pi], dx = tx - u.x, dy = ty - u.y, d = Math.hypot(dx, dy);
+      if (d < 0.02) { u.pi++; continue; }
+      const m = Math.min(left, d), nx = u.x + (dx / d) * m, ny = u.y + (dy / d) * m;
+      u.a = Math.atan2(dx, dy);
+      if (this.blocked(Math.floor(nx), Math.floor(ny))) { u.path = null; u.fails = (u.fails || 0) + 1; if (u.fails > 6) { u.fails = 0; return true; } break; }
+      u.x = nx; u.y = ny; u.mv = 1; left -= m;
+    }
+    if (u.path && ++u.st >= 12) {                          // ¿atascado entre compañeros?
+      const adv = Math.hypot(u.x - u.sx, u.y - u.sy), end = u.path[u.path.length - 1];
+      u.st = 0; u.sx = u.x; u.sy = u.y;
+      if (adv < 0.25) {
+        if (Math.hypot(end[0] - u.x, end[1] - u.y) < 2.2) return true;
+        u.path = null;
+      }
+    }
+    return false;
+  }
+
+  doAttack(u, d, p, scan) {
+    const o = u.o;
+    let e = this.get(o.id);
+    const done = () => this.order(u, o.auto || { t: 'idle' });
+    if (!e) return done();
+    let g = this.gap(u.x, u.y, e) - d.r;
+    if (o.auto && scan && g > d.range + 0.2) {
+      if (o.auto.t === 'move' && Math.hypot(u.x - o.ox, u.y - o.oy) > 10) return done();
+      const n = this.enemyNear(u.own, u.x, u.y, d.sight);
+      if (!n) return done();
+      if (n !== e) { o.id = n.id; e = n; u.path = null; g = this.gap(u.x, u.y, e) - d.r; }
+    }
+    if (g <= d.range + (d.range < 1 ? 0.15 : 0)) {
+      u.path = null; u.wait = 0;
+      u.a = Math.atan2(e.x - u.x, e.y - u.y);
+      if (u.cd <= 0) {
+        u.cd = d.cd; u.atkT = this.s.tick;
+        const dmg = d.dmg + (u.type === 'worker' ? 0 : p.atk * UPGRADES.atk.per);
+        if (d.range < 1) this.hurt(e, dmg, u); else this.shoot(u, e, dmg, u.type, 0.8);
+      }
+      return;
+    }
+    const s = e.size || 1, X = e.size ? e.tx : Math.floor(e.x), Y = e.size ? e.ty : Math.floor(e.y);
+    if (e.k === 'u' && u.path && (this.s.tick + u.id) % 10 === 0) u.path = null;
+    if (this.travel(u, { x0: X, y0: Y, x1: X + s, y1: Y + s, r: 1 })) {
+      u.path = null;
+      u.wait = (u.wait || 0) + 1;                          // no llega: espera un poco y busca otra cosa
+      if (u.wait > 25) { u.wait = 0; if (o.auto) { const n = this.enemyNear(u.own, u.x, u.y, d.range + 1.5); if (n && n !== e) o.id = n.id; else if (!u.ok) done(); } else if (!u.ok) done(); }
+    }
+  }
+
+  shoot(src, e, dmg, kind, h) {
+    this.s.proj.push({ x: src.x, y: src.y, sx: src.x, sy: src.y, h, id: e.id, tx: e.x, ty: e.y, dmg, kind, own: src.own, src: src.id, f: this.s.players[src.own].f, sp: kind === 'siege' ? 7 : 12 });
+    this.emit('shoot', src, { kind });
+  }
+  stepProj() {
+    const P = this.s.proj;
+    for (let i = P.length - 1; i >= 0; i--) {
+      const q = P[i], e = this.get(q.id);
+      if (e && q.kind !== 'siege') { q.tx = e.x; q.ty = e.y; }
+      const dx = q.tx - q.x, dy = q.ty - q.y, d = Math.hypot(dx, dy), m = q.sp * DT;
+      if (d > m) { q.x += (dx / d) * m; q.y += (dy / d) * m; continue; }
+      P.splice(i, 1);
+      const src = this.get(q.src) || { own: q.own };
+      if (q.kind === 'siege') {
+        const U = UNITS.siege;
+        this.events.push({ type: 'boom', x: q.tx, y: q.ty, f: q.f });
+        for (const t of this.s.ents.slice()) {
+          if (t.k === 'v' || t.own === q.own) continue;
+          const g = this.gap(q.tx, q.ty, t);
+          if (g < U.splash) this.hurt(t, q.dmg * (t.k === 'b' ? U.vsB : 1) * (g < 0.5 ? 1 : 0.6), src);
+        }
+      } else if (e) this.hurt(e, q.dmg, src);
+    }
+  }
+  hurt(e, dmg, src) {
+    if (e.dead) return;
+    const p = this.s.players[e.own], s = this.s;
+    const arm = e.k === 'u' ? UNITS[e.type].arm + (e.type === 'worker' ? 0 : p.arm) : BUILDINGS[e.type].arm;
+    e.hp -= Math.max(1, dmg - arm);
+    e.hitT = s.tick;
+    if (s.players[src.own].f === 'cendra' && e.k === 'u') e.burn = 2;
+    this.emit('hit', e, { f: s.players[src.own].f });
+    if (e.hp <= 0) return this.kill(e, src.own);
+    if (e.k === 'u' && e.type !== 'worker' && e.o.t === 'idle' && src.id) this.order(e, { t: 'attack', id: src.id, auto: { t: 'move', x: e.x, y: e.y }, ox: e.x, oy: e.y });
+  }
+  kill(e, by) {
+    if (e.dead) return;
+    if (by !== null && by !== undefined) this.s.players[by].stats.kills++;
+    this.s.players[e.own].stats.lost++;
+    this.emit('die', e, { f: this.s.players[e.own].f, size: e.size || 1 });
+    this.remove(e);
+  }
+
+  doGather(u) {
+    const o = u.o, s = this.s, p = s.players[u.own];
+    if (o.ph === 'ret') {
+      const b = this.get(o.drop) || this.nearDrop(u);
+      if (!b) return;
+      o.drop = b.id;
+      if (this.gap(u.x, u.y, b) < REACH) {
+        p[u.carry.r] += u.carry.n; p.stats[u.carry.r] += u.carry.n;
+        this.emit('drop', u, { r: u.carry.r });
+        u.carry = null; o.ph = 'go'; o.drop = null; u.path = null; u.fails = 0;
+      } else if (this.travel(u, { x0: b.tx, y0: b.ty, x1: b.tx + b.size, y1: b.ty + b.size, r: 1 })) { u.path = null; o.drop = null; }
+      return;
+    }
+    let t;
+    if (o.res === 'wood') {
+      if (o.tile === null || !s.wood[o.tile]) { o.tile = this.nearTree(u.x, u.y); u.path = null; o.w = 0; }
+      if (o.tile === null) return this.order(u, { t: 'idle' });
+      t = { tx: o.tile % N, ty: (o.tile / N) | 0, size: 1 };
+    } else {
+      t = this.get(o.id);
+      if (!t) { t = this.nearVein(u.x, u.y, 14); u.path = null; o.w = 0; if (!t) { if (u.carry) o.ph = 'ret'; else this.order(u, { t: 'idle' }); return; } o.id = t.id; }
+    }
+    if (this.gap(u.x, u.y, t) < REACH) {
+      u.path = null; u.fails = 0;
+      u.a = Math.atan2(t.tx + t.size / 2 - u.x, t.ty + t.size / 2 - u.y);
+      o.w = (o.w || 0) + DT; u.work = o.res;
+      if (Math.floor(o.w / 0.8) !== Math.floor((o.w - DT) / 0.8)) { u.atkT = s.tick; this.emit('work', u, { r: o.res, tx: t.tx + t.size / 2, ty: t.ty + t.size / 2 }); }
+      if (o.w >= 4) {
+        o.w = 0;
+        let n = LOAD;
+        if (o.res === 'wood') {
+          n = Math.min(n, s.wood[o.tile]); s.wood[o.tile] -= n;
+          if (!s.wood[o.tile]) this.events.push({ type: 'tree', tile: o.tile });
+        } else if (t.amt > 0) { n = Math.min(n, t.amt); t.amt -= n; if (!t.amt) this.emit('dry', t); }
+        else {                                             // veta agotada: siempre queda un poco, para que nadie se atasque
+          n = 3;
+          const v = this.nearVein(u.x, u.y, 14); if (v && v.amt > 0) o.id = v.id;
+        }
+        u.carry = { r: o.res, n }; o.ph = 'ret';
+      }
+    } else if (this.travel(u, { x0: t.tx, y0: t.ty, x1: t.tx + t.size, y1: t.ty + t.size, r: 1 })) {
+      const bad = !u.ok;
+      u.path = null;
+      if (bad) {
+        o.miss = (o.miss || 0) + 1;
+        if (o.miss > 3) return this.order(u, { t: 'idle' });
+        if (o.res === 'wood') o.tile = this.nearTree(u.x, u.y);
+      }
+    }
+  }
+
+  doBuild(u) {
+    const b = this.get(u.o.id);
+    if (!b) return this.order(u, { t: 'idle' });
+    if (b.prog >= 1 && b.hp >= b.max) return this.afterBuild(u, b);
+    if (this.gap(u.x, u.y, b) < REACH) {
+      u.path = null;
+      u.a = Math.atan2(b.x - u.x, b.y - u.y);
+      u.work = 'build';
+      if ((this.s.tick + u.id) % 14 === 0) { u.atkT = this.s.tick; this.emit('work', u, { r: 'build', tx: b.x, ty: b.y }); }
+      const f = DT / BUILDINGS[b.type].time;
+      if (b.prog < 1) {
+        b.prog += f; b.hp = Math.min(b.max, b.hp + b.max * 0.9 * f);
+        if (b.prog >= 1) { b.prog = 1; this.recount(); this.emit('built', b); this.afterBuild(u, b); }
+      } else b.hp = Math.min(b.max, b.hp + b.max * f * 0.6);
+    } else if (this.travel(u, { x0: b.tx, y0: b.ty, x1: b.tx + b.size, y1: b.ty + b.size, r: 1 })) {
+      if (!u.ok) this.order(u, { t: 'idle' }); else u.path = null;
+    }
+  }
+  afterBuild(u, b) {
+    const next = this.s.ents.filter(e => e.k === 'b' && e.own === u.own && e.prog < 1).sort((p, q) => this.gap(u.x, u.y, p) - this.gap(u.x, u.y, q))[0];
+    if (next && this.gap(u.x, u.y, next) < 12) return this.build([u], next);
+    const v = this.nearVein(u.x, u.y, 9), t = this.nearTree(u.x, u.y, 9);
+    if (b.type !== 'depot' && v && this.s.players[u.own].amber <= this.s.players[u.own].wood) return this.gather([u], 'amber', v.id);
+    if (t !== null) return this.gather([u], 'wood', t);
+    if (v) return this.gather([u], 'amber', v.id);
+    this.order(u, { t: 'idle' });
+  }
+
+  // Empuja con suavidad a las unidades que se pisan. Los obreros en faena se atraviesan.
+  separate() {
+    const cells = new Map(), us = this.s.ents.filter(e => e.k === 'u' && e.o.t !== 'gather' && e.o.t !== 'build');
+    for (const u of us) { const k = (u.x | 0) + (u.y | 0) * N; const c = cells.get(k); if (c) c.push(u); else cells.set(k, [u]); }
+    for (const u of us) {
+      const X = u.x | 0, Y = u.y | 0;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        const c = cells.get(X + i + (Y + j) * N);
+        if (!c) continue;
+        for (const v of c) {
+          if (v.id <= u.id) continue;
+          let dx = v.x - u.x, dy = v.y - u.y, d = Math.hypot(dx, dy);
+          const min = UNITS[u.type].r + UNITS[v.type].r;
+          if (d >= min) continue;
+          if (d < 0.01) { dx = Math.cos(u.id); dy = Math.sin(u.id); d = 1; }
+          const f = ((min - d) / d) * 0.3, fu = u.mv === v.mv ? 0.5 : u.mv ? 0.75 : 0.25;
+          this.nudge(u, -dx * f * fu * 2, -dy * f * fu * 2);
+          this.nudge(v, dx * f * (1 - fu) * 2, dy * f * (1 - fu) * 2);
+        }
+      }
+    }
+  }
+  nudge(u, dx, dy) {
+    if (!this.blocked(Math.floor(u.x + dx), Math.floor(u.y))) u.x += dx;
+    if (!this.blocked(Math.floor(u.x), Math.floor(u.y + dy))) u.y += dy;
+  }
+
+  updateVis() {
+    const v = this.s.vis;
+    for (let i = 0; i < v.length; i++) if (v[i] === 2) v[i] = 1;
+    for (const e of this.s.ents) {
+      if (e.own !== 0) continue;
+      const r = e.k === 'u' ? UNITS[e.type].sight : e.prog >= 1 ? BUILDINGS[e.type].sight : 3;
+      const X = Math.floor(e.x), Y = Math.floor(e.y);
+      for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) if (i * i + j * j <= r * r + 1 && inMap(X + i, Y + j)) v[idx(X + i, Y + j)] = 2;
+    }
+    for (const e of this.s.ents) if (e.k !== 'u' && !e.seen && this.visible(e)) e.seen = true;
+  }
+  visible(e) {
+    const v = this.s.vis;
+    if (!e.size) return v[idx(Math.floor(e.x), Math.floor(e.y))] === 2;
+    for (let j = 0; j < e.size; j++) for (let i = 0; i < e.size; i++) if (v[idx(e.tx + i, e.ty + j)] === 2) return true;
+    return false;
+  }
+}
+export { GRASS, SAND, WATER, ROCK, idx };
