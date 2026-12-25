@@ -55,7 +55,7 @@ No hay compilación ni dependencias que instalar. [three.js](https://threejs.org
 
 ## Música
 
-Original, compuesta en `tools/musica.py` y montada con el banco FluidR3 GM (licencia MIT). Cada bando tiene una capa tranquila y otra de batalla, sincronizadas; la segunda entra al haber combate (`tickMusic` en `src/audio.js`).
+Original, compuesta en `tools/musica.py` y montada con el banco FluidR3 GM (licencia MIT). Cada bando tiene una pieza tranquila y otra de guerra; se pasa de una a otra cuando hay combate, ataques tú o el rival (`atWar` en `src/main.js`, `battle` en `src/audio.js`).
 - Los edificios solo cierran el paso con sus muros (`setSolid` y `wall` en `src/sim.js`): queda media casilla libre alrededor y los huertos y corrales se pisan. `node test/paso.mjs` comprueba que nadie se queda encerrado.
 
 ## Enlace propio

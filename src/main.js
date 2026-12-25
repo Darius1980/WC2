@@ -441,6 +441,7 @@ function react(quiet) {
     if (e.type === 'dry' && vis) { voz.say(me().f, 'veta'); toast('Una veta de oro está casi agotada: busca otra'); }
     if (e.type === 'spawn' && e.own === 0) { snd.play('spawn'); if (e.u !== 'worker') voz.say(me().f, 'lista', 12); }
     if (e.type === 'fixed' && e.own === 0) { toast(`${NAMES[me().f][e.u][0]}: reparado`); voz.say(me().f, 'hecho'); }
+    if (e.type === 'hit') warT = t;                       // cualquier golpe, dado o recibido, aunque no se vea: suena la música de guerra
     if (e.type === 'hit' && e.own === 0) {
       // Es un ataque del enemigo si golpea un edificio, a un obrero o a tropas que defienden la base; no si has ido tú a por él.
       const raid = e.k === 'b' || e.u === 'worker' || sim.s.ents.some(q => q.k === 'b' && q.own === 0 && Math.hypot(q.x - x, q.y - y) < 12);
@@ -448,7 +449,6 @@ function react(quiet) {
       if (raid) raidT = t;
       if (t - alertT > 14 && !onScreen(e)) { alertT = t; mini.al = [x, y]; toast(e.k === 'b' ? '¡Atacan tu base!' : '¡Atacan a tus tropas!', true); }
     }
-    if (e.type === 'hit' && vis) warT = t;
     if (!vis) continue;
     const d = Math.hypot(x - R.look.x, y - R.look.z), v = Math.max(0, 1 - d / (R.look.d * 0.9));
     if (!v) continue;
@@ -542,11 +542,17 @@ addEventListener('keydown', e => { if (e.key === 'Enter' && placing && !paused) 
 document.addEventListener('visibilitychange', () => { if (document.hidden) { autosave(); snd.pause(true); if (mode === 'play' && !paused) pauseMenu(); } else snd.pause(false); });
 addEventListener('pagehide', autosave);
 
+// Hay guerra si ha habido golpes hace poco o si tus soldados ya se lanzan contra un enemigo cercano
+function atWar() {
+  const t = sim.s.tick / TPS;
+  if (sim.mine(0, u => u.k === 'u' && u.type !== 'worker' && u.o.t === 'attack').some(u => { const e = sim.get(u.o.id); return e && e.own === 1 && sim.gap(u.x, u.y, e) < 9; })) warT = t;
+  return t - warT < 9;
+}
 let last = 0, acc = 0, clock = 0, hudT = 0, musT = 0, saveT = 0, slow = 0, frames = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   const raw = (now - last) / 1000, dt = Math.min(0.1, raw); last = now; clock += dt;
-  if ((musT += dt) > 0.12) { musT = 0; if (mode === 'menu') snd.tickMusic(cfg.f, false); else snd.tickMusic(me().f, sim.s.tick / TPS - warT < 8, paused || sim.s.over !== null); }
+  if ((musT += dt) > 0.12) { musT = 0; if (mode === 'menu') snd.tickMusic(cfg.f, false); else snd.tickMusic(me().f, atWar(), paused || sim.s.over !== null); }
   if (mode === 'menu') {
     const wide = R.w > R.h;
     R.maxD = 60; R.look.x = 31.5 + Math.sin(clock * 0.12) * 1.6 + (wide ? 5 : 0); R.look.z = (wide ? 32 : 39.5) + Math.cos(clock * 0.09) * 0.7; R.look.d = wide ? 24 : 36;

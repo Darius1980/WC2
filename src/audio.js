@@ -7,7 +7,9 @@ const LEVEL = {
 };
 const LONG = { win: 2.6, lose: 2.8, collapse: 2.6, tree: 1.6, boom: 1.3, alert: 1.4, catapult: 0.9 };
 
-const LOOP = { humanos: 128 * 60 / 88, orcos: 128 * 60 / 84 };   // segundos de cada bucle: 32 compases
+// segundos de cada bucle: compases × 4 × 60 / pulso
+const LOOP = { humanos: [128 * 60 / 88, 192 * 60 / 140], orcos: [128 * 60 / 84, 192 * 60 / 128] };
+const WAR_VOL = 1.2;
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 
@@ -152,42 +154,55 @@ export class Sound {
 
   // Música opcional: solo percusión lenta, más viva en combate. Sin melodía.
   // ---------- música ----------
-  // Dos capas por bando que encajan compás a compás: la tranquila suena siempre y la de batalla entra al haber combate.
+  // Dos piezas por bando: una tranquila y otra de guerra. Al haber combate la de guerra arranca desde el principio.
   // Se crean con tools/musica.py. El mp3 lleva medio segundo repetido en cada borde, así que el bucle se cierra sin cortes.
   async song(f) {
     if (this.playing === f || !this.ctx) return;
     this.playing = f; this.fadeSong();
+    const get = async part => {
+      const r = await fetch(new URL(`../assets/musica-${f}-${part}.mp3`, import.meta.url));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return new OfflineAudioContext(2, 1, 32000).decodeAudioData(await r.arrayBuffer());      // a 32 kHz ocupa menos memoria
+    };
     try {
-      const get = async part => {
-        const r = await fetch(new URL(`../assets/musica-${f}-${part}.mp3`, import.meta.url));
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return new OfflineAudioContext(2, 1, 32000).decodeAudioData(await r.arrayBuffer());      // a 32 kHz ocupa menos memoria
-      };
-      const bufs = await Promise.all(['calma', 'batalla'].map(get));
+      const war = get('guerra').catch(e => { console.warn('música de guerra', e); return null; }), calm = await get('calma');
       if (this.playing !== f) return;
-      const c = this.ctx, at = c.currentTime + 0.1, main = c.createGain(), src = [], lay = [];
-      main.gain.setValueAtTime(0.0001, at); main.gain.linearRampToValueAtTime(1, at + 3); main.connect(this.mus);
-      bufs.forEach((b, k) => {
-        const s = c.createBufferSource(), g = c.createGain();
-        s.buffer = b; s.loop = true; s.loopStart = 0.25; s.loopEnd = 0.25 + LOOP[f];
-        g.gain.value = k ? 0 : 1; s.connect(g).connect(main); s.start(at, 0.5); src.push(s); lay.push(g);
-      });
-      this.now = { main, src, lay, war: false };
+      const n = this.now = { f, main: this.ctx.createGain(), war: false };
+      n.main.connect(this.mus);
+      n.calm = this.track(n, calm, 0, 1, 3);
+      n.warBuf = await war;
     } catch (e) { console.warn('música', e); if (this.playing === f) this.playing = null; this.noSong = (this.noSong || 0) + 1; }
+  }
+  track(n, buf, k, vol, sec) {                             // pone una pieza en bucle, entrando en sec segundos
+    const c = this.ctx, at = c.currentTime + 0.05, s = c.createBufferSource(), g = c.createGain();
+    s.buffer = buf; s.loop = true; s.loopStart = 0.25; s.loopEnd = 0.25 + LOOP[n.f][k];
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + sec);
+    s.connect(g).connect(n.main); s.start(at, 0.49);
+    return { s, g };
+  }
+  battle(n, on) {
+    const t = this.ctx.currentTime, to = (g, v, tau) => { g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(v, t, tau); };
+    n.war = on;
+    if (on) {
+      to(n.calm.g, 0, 0.3);
+      if (n.fight && t < n.fight.end) { to(n.fight.g, WAR_VOL, 0.3); n.fight.end = Infinity; }              // vuelve la pelea antes de que se apague: sigue donde iba
+      else { n.fight?.s.stop(); n.fight = this.track(n, n.warBuf, 1, WAR_VOL, 0.25); n.fight.end = Infinity; }
+    } else { to(n.fight.g, 0, 1.3); n.fight.end = t + 6; to(n.calm.g, 1, 2); }
   }
   fadeSong(sec = 1.5) {
     const n = this.now; this.now = null;
     if (!n) return;
     const t = this.ctx.currentTime;
-    n.main.gain.cancelScheduledValues(t); n.main.gain.setTargetAtTime(0, t, sec / 3); n.src.forEach(s => s.stop(t + sec * 1.6));
+    n.main.gain.setTargetAtTime(0, t, sec / 3); for (const k of [n.calm, n.fight]) k?.s.stop(t + sec * 1.6);
   }
-  // vol: 0 la apaga. low: en pausa o al terminar baja, sin cortarse.
+  // music: 0 la apaga. low: en pausa o al terminar baja, sin cortarse.
   tickMusic(f, war, low) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     if (!this.music) { if (this.playing) { this.playing = null; this.fadeSong(0.6); } return; }
     if (!(this.noSong > 2)) this.song(f);
     const t = this.ctx.currentTime, n = this.now, v = this.music * (low ? 0.45 : 1) * (t < (this.duck || 0) ? 0.5 : 1);
     if (v !== this.musV) { this.musV = v; this.mus.gain.cancelScheduledValues(t); this.mus.gain.setTargetAtTime(v, t, 0.25); }
-    if (n && n.war !== war) { n.war = war; n.lay[1].gain.setTargetAtTime(war ? 0.95 : 0, t, war ? 0.7 : 2.2); n.lay[0].gain.setTargetAtTime(war ? 0.75 : 1, t, 1); }
+    if (n && n.warBuf && n.war !== war) this.battle(n, war);
+    if (n && n.fight && !n.war && t > n.fight.end) { n.fight.s.stop(); n.fight = null; }
   }
 }
