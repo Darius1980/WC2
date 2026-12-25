@@ -9,9 +9,15 @@ export class Input {
     cv.addEventListener('wheel', e => { e.preventDefault(); if (h.active()) this.zoom(Math.exp(e.deltaY * 0.0012), e.clientX, e.clientY); }, { passive: false });
     addEventListener('keydown', e => { if (!e.metaKey && !e.ctrlKey) this.keys.add(e.key.toLowerCase()); });
     addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
-    addEventListener('blur', () => this.keys.clear());
+    // Si un aviso u otra ventana se queda con el «soltar», no debe quedar ningún puntero fantasma:
+    // con uno de más, cada arrastre se toma por un pellizco y las órdenes no salen.
+    addEventListener('blur', () => { this.keys.clear(); this.reset(); });
+    document.addEventListener('visibilitychange', () => this.reset());
+    cv.addEventListener('lostpointercapture', e => { if (this.pts.has(e.pointerId)) this.up(e, true); });
+    for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => { if (e.target !== cv && this.pts.has(e.pointerId)) this.up(e, true); });
     for (const g of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(g, e => e.preventDefault(), { passive: false });
   }
+  reset() { this.pts.clear(); clearTimeout(this.hold); this.stopBox(); this.did = null; this.vx = this.vz = 0; }
   zoom(f, x, y) {
     const { R } = this, a = R.toGround(x, y);
     R.look.d *= f; R.aim();
@@ -19,7 +25,8 @@ export class Input {
   }
   down(e) {
     this.h.unlock();
-    if (!this.h.active()) return;
+    if (!this.h.active()) return this.reset();
+    if (e.pointerType === 'mouse' || e.isPrimary) this.reset();              // empieza un gesto nuevo: lo anterior ya no cuenta
     try { this.cv.setPointerCapture(e.pointerId); } catch { /* puntero sintético */ }
     const p = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), mouse: e.pointerType === 'mouse', btn: e.button };
     this.pts.set(e.pointerId, p);
@@ -39,7 +46,8 @@ export class Input {
   }
   move(e) {
     const p = this.pts.get(e.pointerId);
-    if (!p || !this.h.active()) return;
+    if (!p) return;
+    if (!this.h.active() || (e.pointerType === 'mouse' && !e.buttons)) return this.reset();      // se soltó fuera
     const R = this.R;
     if (this.pts.size === 2) {
       const [a, b] = [...this.pts.values()], d0 = Math.hypot(a.x - b.x, a.y - b.y), m0 = [(a.x + b.x) / 2, (a.y + b.y) / 2], g0 = R.toGround(...m0);
@@ -74,6 +82,7 @@ export class Input {
     this.tapT = now; this.lx = p.x; this.ly = p.y;
     if (p.mouse && p.btn === 2) return this.G.placing ? null : this.G.tapAt(p.x, p.y, true);
     if (p.btn > 0) return;
+    if (now - p.t > 380 && !this.boxMode && this.G.canOrder()) return this.G.tapAt(p.x, p.y, true);      // equipo lento: se soltó antes de que saltara el aviso
     if (dbl && !this.G.placing && this.G.sameType(p.x, p.y)) return;
     this.G.tapAt(p.x, p.y);
   }
