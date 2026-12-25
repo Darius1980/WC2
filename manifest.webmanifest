@@ -1,0 +1,15 @@
+{
+  "name": "Ceniza y Corona",
+  "short_name": "Ceniza y Corona",
+  "description": "Humanos contra orcos. Construye, recolecta y conquista el valle.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "background_color": "#0c1a20",
+  "theme_color": "#0c1a20",
+  "icons": [
+    { "src": "assets/icono-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/icono-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

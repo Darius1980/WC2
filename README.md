@@ -53,3 +53,7 @@ No hay compilación ni dependencias que instalar. [three.js](https://threejs.org
 - Edificios de tres niveles (`LEVELUP`) y herramientas de los obreros (`UPGRADES`), ajustables en `src/data.js`.
 - `node test/cola.mjs` comprueba ambas cosas.
 - Los edificios solo cierran el paso con sus muros (`setSolid` y `wall` en `src/sim.js`): queda media casilla libre alrededor y los huertos y corrales se pisan. `node test/paso.mjs` comprueba que nadie se queda encerrado.
+
+## Enlace propio
+
+Se sirve con GitHub Pages desde la raíz de la rama: https://darius1980.github.io/WC2/ (Settings, Pages, Deploy from a branch). No necesita compilarse. La imagen que sale al compartirlo es `assets/og.jpg`; si cambia la dirección, hay que cambiarla también en `index.html`.
