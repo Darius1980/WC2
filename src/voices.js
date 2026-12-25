@@ -46,7 +46,7 @@ export class Voices {
   }
   play(f, key, i) {
     const c = this.snd.ctx, [at, dur] = CLIPS[f][key][i], s = this.src = c.createBufferSource();
-    s.buffer = this.pcm[f]; s.connect(this.snd.voz); s.start(0, at, dur);
+    s.buffer = this.pcm[f]; s.connect(this.snd.voz); s.start(0, at, dur); this.snd.duck = c.currentTime + dur + 0.1;      // la música baja mientras hablan
     return dur;
   }
   stop() { try { this.src?.stop(); } catch { /* ya había terminado */ } if (this.fail) this.syn?.cancel(); }

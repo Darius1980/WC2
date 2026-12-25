@@ -15,8 +15,9 @@ const store = {
   set(k, v) { try { localStorage.setItem('cenizaycorona.' + k, JSON.stringify(v)); } catch { /* sin almacenamiento: se juega igual */ } },
   del(k) { try { localStorage.removeItem('cenizaycorona.' + k); } catch { /* nada */ } },
 };
-const cfg = Object.assign({ f: 'humanos', done: {}, tips: true, sfx: true, voice: true, drums: false, speed: 1, gfx: 'auto' }, store.get('cfg'));
+const cfg = Object.assign({ f: 'humanos', done: {}, tips: true, sfx: true, voice: true, music: 1, speed: 1, gfx: 'auto' }, store.get('cfg'));
 if (!FACTIONS[cfg.f]) cfg.f = 'humanos';
+const MUSIC = [0, 0.3, 0.6];                                       // volumen de la música: no, suave, alta
 const other = f => (f === 'humanos' ? 'orcos' : 'humanos');
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
 
@@ -483,7 +484,7 @@ function pauseMenu() {
     [oo('×' + cfg.speed, 'Velocidad'), () => { cfg.speed = cfg.speed === 1 ? 1.5 : cfg.speed === 1.5 ? 2 : 1; again(); }, 'opt'],
     [oo(sn(cfg.sfx), 'Efectos'), () => { cfg.sfx = snd.sfx = !cfg.sfx; again(); }, 'opt'],
     [oo(sn(cfg.voice), 'Voces'), () => { cfg.voice = voz.on = !cfg.voice; if (!voz.on) voz.stop(); again(); }, 'opt'],
-    [oo(sn(cfg.drums), 'Tambores de fondo'), () => { cfg.drums = snd.music = !cfg.drums; again(); }, 'opt'],
+    [oo(['No', 'Suave', 'Alta'][cfg.music], 'Música'), () => { cfg.music = (cfg.music + 1) % 3; snd.music = MUSIC[cfg.music]; again(); }, 'opt'],
     [oo(sn(cfg.tips), 'Consejos'), () => { cfg.tips = !cfg.tips; again(); }, 'opt'],
     [oo(G3[cfg.gfx], 'Gráficos'), () => { cfg.gfx = cfg.gfx === 'auto' ? 'alto' : cfg.gfx === 'alto' ? 'bajo' : 'auto'; R.setQuality(cfg.gfx === 'bajo' ? 0.6 : 1); again(); }, 'opt'],
     ['Seguir jugando', close], ['Guardar y salir', () => { autosave(); showMenu(); }, 'big alt'],
@@ -541,10 +542,11 @@ addEventListener('keydown', e => { if (e.key === 'Enter' && placing && !paused) 
 document.addEventListener('visibilitychange', () => { if (document.hidden) { autosave(); snd.pause(true); if (mode === 'play' && !paused) pauseMenu(); } else snd.pause(false); });
 addEventListener('pagehide', autosave);
 
-let last = 0, acc = 0, clock = 0, hudT = 0, saveT = 0, slow = 0, frames = 0;
+let last = 0, acc = 0, clock = 0, hudT = 0, musT = 0, saveT = 0, slow = 0, frames = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   const raw = (now - last) / 1000, dt = Math.min(0.1, raw); last = now; clock += dt;
+  if ((musT += dt) > 0.12) { musT = 0; if (mode === 'menu') snd.tickMusic(cfg.f, false); else snd.tickMusic(me().f, sim.s.tick / TPS - warT < 8, paused || sim.s.over !== null); }
   if (mode === 'menu') {
     const wide = R.w > R.h;
     R.maxD = 60; R.look.x = 31.5 + Math.sin(clock * 0.12) * 1.6 + (wide ? 5 : 0); R.look.z = (wide ? 32 : 39.5) + Math.cos(clock * 0.09) * 0.7; R.look.d = wide ? 24 : 36;
@@ -562,7 +564,7 @@ function loop(now) {
   }
   R.frame(paused ? 1 : Math.min(1, acc / DT), paused ? 0 : dt, clock);
   if (placing) drawYes();
-  if ((hudT += dt) > 0.12) { hudT = 0; drawHud(); drawMini(); if (toastT && performance.now() > toastT) { $('toast').className = ''; toastT = 0; } snd.tickMusic(me().f, sim.s.tick / TPS - warT < 6); }
+  if ((hudT += dt) > 0.12) { hudT = 0; drawHud(); drawMini(); if (toastT && performance.now() > toastT) { $('toast').className = ''; toastT = 0; } }
   // si el móvil va justo, baja la resolución
   if (cfg.gfx === 'auto' && !paused && raw < 0.5) { slow += raw; if (++frames === 90) { if (slow / 90 > 0.03 && R.quality > 0.55) R.setQuality(R.quality - 0.2); slow = frames = 0; } }
 }
@@ -571,7 +573,7 @@ function boot(data) {
   $('iA').src = img.amber; $('iW').src = img.wood; $('iF').src = img.food; $('iS').src = img.steel;
   R.quality = cfg.gfx === 'bajo' ? 0.6 : 1;
   R.resize(innerWidth, innerHeight);
-  snd.sfx = cfg.sfx; snd.music = cfg.drums; voz.on = cfg.voice;
+  snd.sfx = cfg.sfx; snd.music = MUSIC[cfg.music]; voz.on = cfg.voice;
   if (data && data.save && data.save.v === 3) start(Sim.load(data.save)); else showMenu();
   $('load').remove();
   requestAnimationFrame(t => { last = t; loop(t); });
