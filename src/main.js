@@ -26,7 +26,7 @@ let img, sim, mode = 'menu', paused = false, sel = [], placing = null, onlyMove 
 const G = window.juego = {
   voz, snd,                                  // también útil para probar desde la consola
   get sim() { return sim; }, get R() { return R; }, get sel() { return sel; }, get mode() { return mode; },
-  select, command, tapAt, canOrder: () => !placing && mineSel().length > 0, startPlacing, movePlacing, get placing() { return placing; }, boxSelect, sameType,
+  select, command, tapAt, canOrder: () => !placing && mineSel().length > 0, startPlacing, movePlacing, fixPlacing, endPlacing, get placing() { return placing; }, boxSelect, sameType,
   fast(sec) { for (let i = 0; i < sec * TPS; i++) { sim.step(); stepAI(sim); react(true); } },
 };
 
@@ -154,7 +154,7 @@ function orderTo(us, t, smart) {
   return true;
 }
 function tapAt(sx, sy, forced) {
-  if (placing) { const [x, y] = R.toGround(sx, sy); movePlacing(x, y); return; }
+  if (placing) { const [x, y] = R.toGround(sx, sy); movePlacing(x, y); fixPlacing(); return; }
   const t = pick(sx, sy);
   if (forced) return command(t, true);
   if (t.e && t.e.own === 0 && t.e.k === 'u') { select([t.e]); snd.play('tap'); say(sel, 'elige'); return; }
@@ -181,20 +181,35 @@ function startPlacing(type) {
   const cx = w.x, cy = w.y ?? w.z;
   let best = [Math.round(cx), Math.round(cy)], bd = 1e9;
   for (let y = 0; y < N - s; y++) for (let x = 0; x < N - s; x++) { const q = Math.hypot(x + s / 2 - cx, y + s / 2 - cy - 1); if (q < bd && q > s * 0.6 && sim.canPlace(0, type, x, y)) { bd = q; best = [x, y]; } }
-  placing = { type, s, tx: best[0], ty: best[1] };
+  // Con ratón el edificio sigue al cursor hasta el primer clic; con el dedo sale ya en un hueco libre. La V lo confirma.
+  placing = { type, s, tx: best[0], ty: best[1], set: !byMouse };
   R.setGhost({ f: me().f, type });
-  R.look.x = placing.tx + s / 2; R.look.z = placing.ty + s / 2 + 1.5;
+  if (!byMouse) R.look.x = placing.tx + s / 2, R.look.z = placing.ty + s / 2 + 1.5;
   $('placing').hidden = false; $('bottom').style.visibility = 'hidden';
   updateGhost();
 }
 function movePlacing(x, y) { placing.tx = Math.max(0, Math.min(N - placing.s, Math.round(x - placing.s / 2))); placing.ty = Math.max(0, Math.min(N - placing.s, Math.round(y - placing.s / 2))); updateGhost(); }
 function updateGhost() {
   const ok = sim.canPlace(0, placing.type, placing.tx, placing.ty);
-  R.moveGhost(placing.tx, placing.ty, ok); $('pYes').disabled = !ok;
-  $('placing').firstElementChild.textContent = ok ? `${NAMES[me().f][placing.type][0]}: arrástrala o toca otro sitio` : 'Aquí no cabe. Busca un hueco libre';
+  placing.ok = ok; R.moveGhost(placing.tx, placing.ty, ok); drawYes();
+  $('placing').firstElementChild.textContent = ok ? `${NAMES[me().f][placing.type][0]}: ${placing.set ? 'pulsa la V para construir o toca otro sitio' : 'haz clic donde la quieras'}` : 'Aquí no cabe. Busca un hueco libre';
 }
-function endPlacing() { placing = null; R.setGhost(null); $('placing').hidden = true; $('bottom').style.visibility = ''; }
+let byMouse = false;
+addEventListener('pointerdown', e => { byMouse = e.pointerType === 'mouse'; }, true);
+function fixPlacing() {                                            // deja el edificio en ese sitio, a falta de confirmar
+  placing.set = true; updateGhost();
+  if (placing.ok) snd.play('tap'); else { if (byMouse) placing.set = false; deny('Aquí no cabe'); }
+}
+function drawYes() {                                               // la V acompaña al edificio, siempre dentro de la pantalla
+  const b = $('pYes'), P = placing;
+  b.hidden = !(P && P.set && P.ok);
+  if (b.hidden) return;
+  const [x, y] = R.toScreen(P.tx + P.s / 2, P.ty + P.s);
+  b.style.transform = `translate(${Math.max(40, Math.min(R.w - 40, x))}px,${Math.max(70, Math.min(R.h - $('placing').offsetHeight - 74, y + 6))}px)`;
+}
+function endPlacing() { placing = null; R.setGhost(null); $('placing').hidden = true; drawYes(); $('bottom').style.visibility = ''; }
 function confirmPlacing() {
+  if (!placing || !placing.set || !placing.ok) return;
   let ws = mineSel().filter(u => u.type === 'worker');
   if (!ws.length) ws = sim.mine(0, e => e.type === 'worker').slice(0, 1);
   if (ws.length && ws.every(u => u.o.t === 'build' && (u.todo || []).length >= QUEUE)) return deny(`Su cola está llena: ${QUEUE} trabajos pendientes`);
@@ -490,7 +505,7 @@ $('qBase').onclick = () => { const h = sim.mine(0, e => e.type === 'hq')[0] || s
 $('qArmy').onclick = () => { const l = sim.mine(0, e => e.k === 'u' && e.type !== 'worker'); if (l.length) { select(l); snd.play('tap'); say(l, 'elige'); } else toast('Aún no tienes soldados'); };
 $('qIdle').onclick = () => { const l = sim.mine(0, e => e.type === 'worker' && e.o.t === 'idle'); if (l.length) { select([l[idleI++ % l.length]], true); snd.play('tap'); say(sel, 'elige'); } else toast('Todos los obreros están trabajando'); };
 $('qBox').onclick = () => setBoxMode(!input.boxMode);
-addEventListener('keydown', e => { if (e.key === 'Escape') { if (placing) endPlacing(); else if (mode === 'play') paused ? close() : pauseMenu(); } });
+addEventListener('keydown', e => { if (e.key === 'Enter' && placing && !paused) { e.preventDefault(); confirmPlacing(); } if (e.key === 'Escape') { if (placing) endPlacing(); else if (mode === 'play') paused ? close() : pauseMenu(); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { autosave(); snd.pause(true); if (mode === 'play' && !paused) pauseMenu(); } else snd.pause(false); });
 addEventListener('pagehide', autosave);
 
@@ -514,6 +529,7 @@ function loop(now) {
     if ((saveT += dt) > 15) { saveT = 0; autosave(); }
   }
   R.frame(paused ? 1 : Math.min(1, acc / DT), paused ? 0 : dt, clock);
+  if (placing) drawYes();
   if ((hudT += dt) > 0.12) { hudT = 0; drawHud(); drawMini(); if (toastT && performance.now() > toastT) { $('toast').className = ''; toastT = 0; } snd.tickMusic(me().f, sim.s.tick / TPS - warT < 6); }
   // si el móvil va justo, baja la resolución
   if (cfg.gfx === 'auto' && !paused && raw < 0.5) { slow += raw; if (++frames === 90) { if (slow / 90 > 0.03 && R.quality > 0.55) R.setQuality(R.quality - 0.2); slow = frames = 0; } }

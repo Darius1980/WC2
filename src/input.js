@@ -36,6 +36,7 @@ export class Input {
     this.did = null;
     const P = this.G.placing;
     if (P) {
+      if (p.mouse && (p.btn === 2 || !P.set)) return;                        // arrastrar mueve el mapa; un clic coloca
       const [gx, gy] = this.R.toGround(p.x, p.y);
       if (gx > P.tx - 1 && gx < P.tx + P.s + 1 && gy > P.ty - 1 && gy < P.ty + P.s + 1) { p.ghost = [gx - P.tx - P.s / 2, gy - P.ty - P.s / 2]; }
     } else if (p.btn <= 0 && !this.boxMode) this.hold = setTimeout(() => { if (this.pts.size === 1 && !this.did) {
@@ -45,8 +46,8 @@ export class Input {
       this.did = 'box'; this.drawBox(p); navigator.vibrate?.(15); } }, 380);
   }
   move(e) {
-    const p = this.pts.get(e.pointerId);
-    if (!p) return;
+    const p = this.pts.get(e.pointerId), P = this.G.placing;
+    if (!p) { if (P && !P.set && e.pointerType === 'mouse' && this.h.active()) this.G.movePlacing(...this.R.toGround(e.clientX, e.clientY)); return; }
     if (!this.h.active() || (e.pointerType === 'mouse' && !e.buttons)) return this.reset();      // se soltó fuera
     const R = this.R;
     if (this.pts.size === 2) {
@@ -76,11 +77,12 @@ export class Input {
     this.pts.delete(e.pointerId); clearTimeout(this.hold);
     if (!p) return;
     if (this.did === 'box') { this.stopBox(); if (!cancel && this.h.active()) { if (Math.hypot(p.x - p.x0, p.y - p.y0) > 12) this.G.boxSelect(p.x0, p.y0, p.x, p.y); else this.h.endBox(); } return; }
+    if (this.did === 'ghost') { if (this.G.placing) this.G.fixPlacing(); return; }
     if (this.did === 'pan') { if (performance.now() - (p.lt || 0) > 70) this.vx = this.vz = 0; return; }
     if (this.did || cancel || !this.h.active()) return;
     const now = performance.now(), dbl = now - this.tapT < 330 && Math.hypot(p.x - this.lx, p.y - this.ly) < 30;
     this.tapT = now; this.lx = p.x; this.ly = p.y;
-    if (p.mouse && p.btn === 2) return this.G.placing ? null : this.G.tapAt(p.x, p.y, true);
+    if (p.mouse && p.btn === 2) return this.G.placing ? this.G.endPlacing() : this.G.tapAt(p.x, p.y, true);
     if (p.btn > 0) return;
     if (now - p.t > 380 && !this.boxMode && this.G.canOrder()) return this.G.tapAt(p.x, p.y, true);      // equipo lento: se soltó antes de que saltara el aviso
     if (dbl && !this.G.placing && this.G.sameType(p.x, p.y)) return;

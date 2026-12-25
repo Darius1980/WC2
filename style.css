@@ -80,8 +80,10 @@ h1{font-size:clamp(42px,12vw,76px);line-height:1;margin:0;color:#fff3dc;text-sha
 .act i{position:absolute;top:3px;right:4px;background:#0c1a20;border-radius:8px;padding:2px 6px;font:800 13px/1 "Alegreya Sans",sans-serif}
 .act .bar{position:absolute;left:0;bottom:0;height:5px;background:var(--amber)}
 .act.q{background:#0c1a20;width:66px}
-#placing{position:absolute;left:0;right:0;bottom:0;background:var(--pan);padding:10px 12px 14px;border-top:3px solid var(--me);display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}
-#placing p{grid-column:1/-1;margin:0;text-align:center;font-weight:700}#placing .big{margin-top:6px}#placing .big:disabled{opacity:.45}
+#placing{position:absolute;left:0;right:0;bottom:0;background:var(--pan);padding:10px 12px 14px;border-top:3px solid var(--me);display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 10px}
+#placing p{margin:0;font-weight:700}#placing .big{margin:0;width:130px}
+#pYes{position:absolute;left:0;top:0;width:64px;height:64px;margin-left:-32px;border-radius:50%;background:#2f9e55;border:3px solid #fff3dc;color:#fff;display:grid;place-items:center;box-shadow:0 4px 14px #000a;will-change:transform}
+#pYes[hidden]{display:none}#pYes svg{width:36px;height:36px;fill:currentColor}#pYes:hover{background:#38b865}#pYes:active{background:#257d43}
 #modal{position:fixed;inset:0;background:#0c1a20b8;display:grid;place-items:center;padding:16px;overflow:auto;touch-action:pan-y;z-index:5}
 .card{background:var(--pan);border-radius:22px;padding:22px;width:100%;max-width:380px}
 .card h2{font-size:36px;line-height:1.05;margin:0 0 6px}.card p{margin:0 0 12px;font-size:17px}
@@ -93,7 +95,6 @@ h1{font-size:clamp(42px,12vw,76px);line-height:1;margin:0;color:#fff3dc;text-sha
  #factions img{width:70px;height:70px}#factions img+img{width:60px;height:60px}
  #quick{grid-template-columns:repeat(4,auto);top:8px;right:60px}#quick button{height:44px;width:58px}#quick svg{width:18px}
  #left{max-width:300px}#info{min-height:34px}#info>img{width:34px;height:34px}#mapBox{width:104px;height:104px}#panel{min-height:104px;gap:4px}
- #placing{grid-template-columns:1fr 150px 150px;align-items:center}#placing p{grid-column:auto;text-align:left}#placing .big{margin:0}
 }
 @media(min-width:900px) and (min-height:561px){#bottom{left:50%;right:auto;transform:translateX(-50%);width:820px;border-radius:18px 18px 0 0}#placing{left:50%;right:auto;transform:translateX(-50%);width:560px;border-radius:18px 18px 0 0}#mapBox{width:156px;height:156px}#menu header{padding-bottom:200px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
