@@ -243,7 +243,7 @@ function drawPanel() {
     sig = key;
     const info = $('info'), acts = $('acts'), sc = acts.scrollLeft;
     info.innerHTML = ''; acts.innerHTML = '';
-    const add = (html, fn, cls = '') => { const b = el('button', 'act ' + cls, html); b.onclick = () => { fn(); sig = ''; drawPanel(); }; acts.append(b); return b; };
+    const add = (html, fn, cls = '') => { const b = el('button', 'act ' + cls, html); b.setAttribute('aria-label', b.querySelector('span').textContent); b.onclick = () => { fn(); sig = ''; drawPanel(); }; acts.append(b); return b; };
     if (!a) {
       info.append(el('div', '', '<b>Nada seleccionado</b><small>Toca una tropa o un edificio. Arrastra para moverte y pellizca para acercar.</small>'));
     } else {
@@ -298,6 +298,7 @@ function drawPanel() {
         if (a.type !== 'hq' || sim.mine(0, e => e.type === 'hq').length > 1) add(`${IC.trash}<span>${a.prog < 1 ? 'Cancelar obra' : 'Derribar'}</span>`, () => ask(a.prog < 1 ? '¿Cancelar la obra?' : '¿Derribar el edificio?', a.prog < 1 ? 'Recuperas tres cuartas partes del coste.' : 'No se recuperan los recursos.', () => { if (!a.dead) sim.demolish(a); }));
       }
     }
+    $('bottom').classList.toggle('none', !a);
     acts.scrollLeft = sc;
     acts.hidden = !acts.children.length;
     layout();
@@ -414,6 +415,15 @@ const miniGo = e => { if (!e.buttons) return; const r = $('mini').getBoundingCli
 $('mini').addEventListener('pointerdown', e => { $('mini').setPointerCapture(e.pointerId); miniGo(e); });
 $('mini').addEventListener('pointermove', miniGo);
 function bigMap(on) { $('mapBox').classList.toggle('big', on); $('mapBig').setAttribute('aria-expanded', on); $('mapBig').setAttribute('aria-label', on ? 'Reducir el mapa' : 'Ampliar el mapa'); drawMini(); }
+// Mantener pulsado un botón del panel dice qué es (en el móvil van sin nombre para que quepan)
+let holdT = 0, held = false;
+$('acts').addEventListener('pointerdown', e => {
+  const b = e.target.closest('.act'); held = false; clearTimeout(holdT);
+  if (b) holdT = setTimeout(() => { held = true; toast(b.querySelector('span').textContent + (b.title ? ': ' + b.title.toLowerCase() : '')); }, 420);
+});
+for (const k of ['pointerup', 'pointercancel', 'pointerleave']) $('acts').addEventListener(k, () => clearTimeout(holdT));
+$('acts').addEventListener('click', e => { if (held) { held = false; e.stopPropagation(); e.preventDefault(); } }, true);
+$('acts').addEventListener('contextmenu', e => e.preventDefault());
 $('mapBig').onclick = () => { snd.play('tap'); bigMap(!$('mapBox').classList.contains('big')); };
 
 // ---------- sucesos de la simulación ----------
@@ -494,7 +504,13 @@ function autosave() { if (mode === 'play' && sim.s.over === null) store.set('sav
 
 // ---------- arranque y bucle ----------
 const input = new Input($('game'), $('box'), R, G, { active: () => mode === 'play' && !paused, unlock: () => unlock(), endBox: () => setBoxMode(false) });
-function layout() { document.documentElement.style.setProperty('--bh', $('bottom').offsetHeight + 'px'); }
+// En el móvil no hay franja inferior: el minimapa flota en un círculo arriba a la derecha y los botones van sueltos abajo.
+function layout() {
+  const phone = innerWidth <= 700 || (innerHeight <= 560 && innerWidth > innerHeight), box = $('mapBox'), home = phone ? $('hud') : $('bottom');
+  document.documentElement.classList.toggle('phone', phone);
+  if (box.parentNode !== home) home.prepend(box);
+  document.documentElement.style.setProperty('--bh', $('bottom').offsetHeight + 'px');
+}
 addEventListener('resize', () => { R.resize(innerWidth, innerHeight); layout(); });
 // ---------- pantalla completa ----------
 // El navegador solo la permite tras una pulsación. Si se jugó así la última vez, vuelve a entrar al empezar.

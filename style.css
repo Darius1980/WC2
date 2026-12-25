@@ -98,9 +98,38 @@ h1{font-size:clamp(42px,12vw,76px);line-height:1;margin:0;color:#fff3dc;text-sha
  .sheet{width:min(500px,60%);max-width:none;border-radius:22px 0 0 22px;margin:0;height:max-content;min-height:100%}
  #factions img{width:70px;height:70px}#factions img+img{width:60px;height:60px}
  #mFull{left:12px;right:auto;top:auto;bottom:12px}
- #quick{grid-template-columns:repeat(5,auto);top:8px;right:60px}#quick button{height:44px;width:58px}#quick svg{width:18px}
+
  #left{max-width:300px}#info{min-height:34px}#info>img{width:34px;height:34px}#mapBox{width:104px;height:104px}#panel{min-height:104px;gap:4px}
 }
 @media(min-width:900px) and (min-height:561px){#bottom{left:50%;right:auto;transform:translateX(-50%);width:820px;border-radius:18px 18px 0 0}#placing{left:50%;right:auto;transform:translateX(-50%);width:560px;border-radius:18px 18px 0 0}#mapBox{width:156px;height:156px}#menu header{padding-bottom:200px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .lv{color:var(--amber);font-weight:800;margin:0 0 4px!important}.list{margin:0 0 4px;padding-left:20px;font-size:17px;font-weight:700}.list li{margin:3px 0}
+
+/* móvil: sin franja inferior */
+.phone #top{padding:6px;gap:3px}.phone .res{height:34px;font-size:14px;padding:0 6px 0 2px}.phone .res img{width:21px;height:21px}.phone .res svg{width:14px}
+.phone #pause{width:42px;height:42px}
+.phone #left{top:50px;max-width:calc(100% - 128px)}.phone #goals{font-size:14px;padding:5px 10px 5px 27px}.phone #goals li::before{top:3px;width:10px;height:10px}
+.phone #tip p{font-size:14px;padding:7px 0 8px 11px}.phone #tip button{width:36px;height:36px}
+.phone #mapBox:not(.big){position:absolute;right:8px;top:54px;width:104px;height:104px;border-radius:50%}
+.phone #mapBox:not(.big) #mini{inset:7%;width:86%;height:86%;border-radius:0;clip-path:circle(58%)}
+.phone #mapBox:not(.big) #mapBig{right:auto;left:-7px;top:auto;bottom:-5px;width:32px;height:32px;border-radius:50%;box-shadow:0 0 0 2px #3a2a17}.phone #mapBox:not(.big) #mapBig svg{width:17px}
+.phone #mapBox.big{bottom:auto;top:54px;width:min(94vw,calc(100vh - 72px))}
+.phone #quick{top:168px;right:8px;gap:6px}.phone #quick button{width:44px;height:44px;border-radius:50%}.phone #quick span{display:none}.phone #quick svg{width:21px}
+.phone #bottom{background:none;border:0;padding:6px 6px calc(6px + env(safe-area-inset-bottom));pointer-events:none}.phone #bottom.none{display:none}
+.phone #panel{min-height:0;gap:5px;align-items:flex-start}
+.phone #info{min-height:0;gap:7px;background:var(--pan);border-radius:12px;padding:3px 3px 3px 4px;max-width:100%;pointer-events:auto}
+.phone #info>img{width:32px;height:32px}.phone #info b{font-size:14px}.phone #info small{font-size:13px;-webkit-line-clamp:1}.phone #info .x{width:38px;height:36px;font-size:22px}
+.phone #acts{gap:5px;max-width:100%;margin:0;padding:0;pointer-events:auto;border-radius:12px}
+.phone .act{width:58px;min-height:0;height:56px;padding:2px 1px 3px;font-size:12px;line-height:1;background:var(--pan);justify-content:center;text-align:center}
+.phone .act.on{background:var(--me)}.phone .act.q{width:50px;background:#0c1a20}
+.phone .act img{width:32px;height:27px}.phone .act svg{width:22px;height:24px}
+.phone .act em{margin-top:0;padding-top:1px;font-size:12px;gap:0 3px}.phone .act em img{width:12px;height:12px}
+.phone .act:has(em) span{display:none}.phone .act i{top:2px;right:2px;padding:1px 4px;font-size:12px}
+.phone .act.off{opacity:1}.phone .act.off>img,.phone .act.off>svg,.phone .act.off em{opacity:.5}
+.phone #placing{left:6px;right:6px;bottom:6px;border:0;border-radius:14px;padding:6px 6px 6px 12px;font-size:14px}.phone #placing .big{width:104px;font-size:16px;padding:9px 0}
+@media(orientation:landscape){
+ .phone #quick{top:6px;right:56px;grid-template-columns:repeat(5,auto)}.phone #quick button{width:42px;height:42px}
+ .phone #left{max-width:min(300px,45%)}
+ .phone #panel{flex-direction:row;align-items:flex-end;justify-content:flex-start}.phone #info{flex:none;max-width:230px;height:56px}.phone #info small{-webkit-line-clamp:2}.phone #acts{flex:0 1 auto}
+ .phone #placing{left:50%;right:auto;transform:translateX(-50%);width:min(520px,96%)}
+}
