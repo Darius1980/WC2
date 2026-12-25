@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Corta las seis grabaciones en frases y monta una pista de voz por bando.
+"""Corta las seis grabaciones en frases y monta una pista de voz por bando. Prepara también los golpes de pico (pico-en-piedra).
 Uso: python3 tools/voces.py <carpeta con los mp3>
 Escribe assets/voces-<bando>.mp3 y src/voices-data.js (en qué segundo empieza y cuánto dura cada frase)."""
 import glob, json, os, re, subprocess, sys
@@ -10,7 +10,7 @@ AVISOS = ['hecho:0', 'lista:0', 'ataque:0', 'falta_amber:0', 'falta_wood:0', 'fa
 habla = lambda q: [f'{q}_{k}:{i}' for k in ('elige', 'va', 'ataca') for i in range(1 if (q, k) == ('obrero', 'ataca') else 3)]
 # grabación: (bando, frases en orden, tono, velocidad). Los orcos bajan de tono con todo el timbre, como un cuerpo más grande.
 PISTAS = {
-    'humano-aldeano': ('humanos', habla('obrero'), 1, 1.0), 'humano-soldado': ('humanos', habla('soldado'), 1, 1.0), 'humano-avisos': ('humanos', AVISOS, 1, 1.0),
+    'humano-aldeano': ('humanos', habla('obrero'), 1, 1.0), 'humano-soldado': ('humanos', habla('soldado'), 1, 1.0), 'humano-avisos-masculino': ('humanos', AVISOS, 1, 1.0),
     'orco-obrero': ('orcos', habla('obrero'), 0.88, 0.97), 'orco-guerrero': ('orcos', habla('soldado'), 0.82, 0.95), 'orco-avisos': ('orcos', AVISOS, 0.84, 0.97),
 }
 
@@ -56,4 +56,17 @@ def main(src):
         for f in mapa: o.write(f'  {f}: {{\n' + ''.join(f'    {k}: {json.dumps(v)},\n' for k, v in mapa[f].items()) + '  },\n')
         o.write('};\n')
 
-main(sys.argv[1])
+def pico(src):
+    """Cuatro golpes, uno cada 0,7 s; el juego busca el arranque exacto de cada uno."""
+    d = np.frombuffer(ff(['-i', glob.glob(os.path.join(src, '*pico-en-piedra*.mp3'))[0], '-ac', '1', '-ar', str(SR), '-af', 'highpass=f=60', '-f', 'f32le', '-']), np.float32)
+    out = np.zeros(int(SR * 3), np.float32); i = n = 0; w = int(SR * 0.55)
+    while n < 4:
+        on = np.flatnonzero(np.abs(d[i:]) > 0.12)
+        if not len(on): break
+        a = max(0, i + on[0] - SR // 250); c = d[a:a + w].copy(); c *= 0.9 / np.abs(c).max(); c[-SR // 10:] *= np.linspace(1, 0, SR // 10)
+        z = int(SR * (0.2 + 0.7 * n)); out[z:z + len(c)] = c; i = a + SR; n += 1
+    assert n == 4, f'{n} golpes'
+    ff(['-y', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', '-c:a', 'libmp3lame', '-b:a', '96k', '-map_metadata', '-1', f'{ROOT}/assets/pico.mp3'], out.tobytes())
+    print('pico: 4 golpes')
+
+main(sys.argv[1]); pico(sys.argv[1])

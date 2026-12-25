@@ -1,4 +1,4 @@
-// Sonido generado al vuelo, sin archivos. Los efectos son ruido filtrado por
+// Sonido generado al vuelo, salvo los golpes de pico (assets/pico.mp3). Los efectos son ruido filtrado por
 // resonancias desafinadas entre sí (madera, piedra, metal), para que no suenen a notas.
 // Volumen de pico de cada efecto. Se preparan tres variantes de cada uno al empezar.
 const LEVEL = {
@@ -33,7 +33,24 @@ export class Sound {
     w.connect(f).connect(g).connect(this.out); w.start();
     this.prepare();
   }
+  // Golpes de pico grabados: sustituyen a los generados en cuanto se cargan.
+  async picks() {
+    const r = await fetch(new URL('../assets/pico.mp3', import.meta.url));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const b = await this.ctx.decodeAudioData(await r.arrayBuffer()), d = b.getChannelData(0), R = b.sampleRate, n = Math.floor(R * 0.5), list = [];
+    for (let k = 0; k < 4; k++) {
+      let i = Math.floor(R * (0.1 + 0.7 * k));
+      const end = i + R * 0.4;
+      while (i < end && Math.abs(d[i]) < 0.1) i++;
+      i = Math.max(0, i - Math.floor(R * 0.003));
+      const o = this.ctx.createBuffer(1, n, R), z = o.getChannelData(0);
+      for (let j = 0; j < n; j++) z[j] = (d[i + j] || 0) * LEVEL.mine / 0.9;
+      list.push(o);
+    }
+    this.real = { mine: list };
+  }
   async prepare() {
+    this.picks().catch(e => console.warn('pico', e));
     for (const name of Object.keys(LEVEL)) for (const f of name === 'alert' || name === 'win' ? ['humanos', 'orcos'] : ['']) for (let i = 0; i < (LONG[name] > 2 ? 1 : 3); i++) {
       try { (this.ready[name + f] ||= []).push(await this.bake(name, f)); } catch (e) { console.warn('sonido', name, e); }
     }
@@ -85,7 +102,7 @@ export class Sound {
     const now = this.ctx.currentTime, gap = { chop: 0.09, mine: 0.09, hit: 0.06, shoot: 0.07, boom: 0.12, hammer: 0.1, unload: 0.12 }[name] || 0.03;
     if (now - (this.last[name] ?? -9) < gap) return;
     this.last[name] = now;
-    const list = this.ready[name + (name === 'alert' || name === 'win' ? f : '')];
+    const list = this.real?.[name] || this.ready[name + (name === 'alert' || name === 'win' ? f : '')];
     if (!list) return;
     const s = this.ctx.createBufferSource(), g = this.ctx.createGain();
     s.buffer = list[(Math.random() * list.length) | 0]; s.playbackRate.value = LONG[name] ? 1 : rnd(0.92, 1.08); g.gain.value = Math.min(1, vol) * rnd(0.85, 1);

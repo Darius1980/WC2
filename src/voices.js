@@ -1,14 +1,6 @@
 // Frases de cada bando, grabadas con voces de España (assets/voces-<bando>.mp3).
 // Si la grabación no se puede cargar, las lee la voz de España del dispositivo.
 import { CLIPS } from './voices-data.js';
-// Provisional: los avisos humanos se están regrabando con voz masculina. Mientras, se usan frases del
-// aldeano y del soldado, y los avisos sin equivalente callan (el texto en pantalla sigue saliendo).
-{
-  const h = CLIPS.humanos;
-  for (const k in h) if (!/^(obrero|soldado)_/.test(k)) delete h[k];
-  h.hecho = [h.obrero_va[2]]; h.lista = [h.soldado_elige[2]]; h.victoria = [h.soldado_ataca[0]];
-}
-
 const L = {
   humanos: {
     obrero_elige: ['Buenos días.', 'A su orden.', 'Dígame, señor.'], obrero_va: ['Voy para allá.', 'Manos a la obra.', 'Eso está hecho.'], obrero_ataca: ['¡Con lo que tenga a mano!'],

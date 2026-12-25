@@ -79,7 +79,7 @@ function start(loaded) {
   R.load(sim); mini.base = null;
   const hq = sim.mine(0, e => e.k === 'b')[0];
   R.look.x = hq ? hq.x : N / 2; R.look.z = hq ? hq.y + 3 : N / 2; R.look.d = R.w < R.h ? 25 : 22;
-  $('menu').hidden = true; $('modal').hidden = true; $('hud').hidden = false;
+  $('menu').hidden = true; $('modal').hidden = true; $('hud').hidden = false; $('mapBox').classList.remove('big'); $('mapBig').setAttribute('aria-expanded', false);
   drawPanel(); layout();
   if (!loaded) brief();
 }
@@ -307,25 +307,27 @@ function drawMini() {
   const D = mini.im.data;
   for (let i = 0; i < N * N; i++) {
     const v = s.vis[i], w = s.terr[i] === 1, t = s.wood[i] > 0, o = i * 4;
-    if (!v) { D[o] = 12; D[o + 1] = 26; D[o + 2] = 32; D[o + 3] = 255; }
+    if (!v) { const m = w ? 0.68 : t ? 0.84 : 1, e = ((i % N) + ((i / N) | 0)) % 2 ? 1 : 0.965; D[o] = (w ? 176 : 190) * m * e; D[o + 1] = (w ? 172 : 160) * m * e; D[o + 2] = (w ? 160 : 110) * m * e; D[o + 3] = 255; }   // sin explorar: pergamino con el trazo del terreno
     else { const m = v === 2 ? 1 : 0.55; D[o] = (w ? 40 : 38) * m; D[o + 1] = (w ? 140 : 84) * m; D[o + 2] = (w ? 160 : 56) * m; D[o + 3] = w || t ? 235 : v === 2 ? 0 : 110; }
   }
   mini.base.getContext('2d').putImageData(mini.im, 0, 0);
   x.imageSmoothingEnabled = false; x.drawImage(mini.base, 0, 0, W, W);
   for (const e of s.ents) {
     if (e.own !== 0 && !(e.k === 'u' ? sim.visible(e) : e.seen)) continue;
-    x.fillStyle = e.k === 'v' ? '#ffc04d' : e.own ? '#ff4636' : '#ffffff';
-    const r = e.size ? e.size * k : 5;
-    x.fillRect(e.x * k - r / 2, e.y * k - r / 2, r, r);
+    const r = e.size ? Math.max(e.size * k, 16) : 9, g = e.k === 'v' ? 2 : 3;
+    x.fillStyle = '#1a1410'; x.fillRect(e.x * k - r / 2 - g, e.y * k - r / 2 - g, r + g * 2, r + g * 2);
+    x.fillStyle = e.k === 'v' ? '#ffc62e' : e.own ? '#ff3b2a' : e.k === 'b' ? '#ffffff' : '#7dfff0'; x.fillRect(e.x * k - r / 2, e.y * k - r / 2, r, r);
   }
-  if (sim.s.tick - alertT * TPS < 60 && mini.al) { x.strokeStyle = '#ff4636'; x.lineWidth = 4; x.beginPath(); x.arc(mini.al[0] * k, mini.al[1] * k, 12 + (s.tick % 20), 0, 7); x.stroke(); }
-  x.strokeStyle = '#fff'; x.lineWidth = 2; x.beginPath();
+  if (sim.s.tick - alertT * TPS < 60 && mini.al) { x.strokeStyle = '#ff4636'; x.lineWidth = 8; x.beginPath(); x.arc(mini.al[0] * k, mini.al[1] * k, 24 + (s.tick % 20) * 2, 0, 7); x.stroke(); }
   const bh = R.h - $('bottom').offsetHeight;
-  [[0, 0], [R.w, 0], [R.w, bh], [0, bh]].forEach(([a, b], i) => { const [X, Y] = R.toGround(a, b); x[i ? 'lineTo' : 'moveTo'](X * k, Y * k); }); x.closePath(); x.stroke();
+  x.beginPath();
+  [[0, 0], [R.w, 0], [R.w, bh], [0, bh]].forEach(([a, b], i) => { const [X, Y] = R.toGround(a, b); x[i ? 'lineTo' : 'moveTo'](X * k, Y * k); }); x.closePath(); x.strokeStyle = '#1a1410'; x.lineWidth = 9; x.stroke(); x.strokeStyle = '#fff'; x.lineWidth = 5; x.stroke();
 }
 const miniGo = e => { if (!e.buttons) return; const r = $('mini').getBoundingClientRect(); R.look.x = ((e.clientX - r.left) / r.width) * N; R.look.z = ((e.clientY - r.top) / r.height) * N; };
 $('mini').addEventListener('pointerdown', e => { $('mini').setPointerCapture(e.pointerId); miniGo(e); });
 $('mini').addEventListener('pointermove', miniGo);
+function bigMap(on) { $('mapBox').classList.toggle('big', on); $('mapBig').setAttribute('aria-expanded', on); $('mapBig').setAttribute('aria-label', on ? 'Reducir el mapa' : 'Ampliar el mapa'); drawMini(); }
+$('mapBig').onclick = () => { snd.play('tap'); bigMap(!$('mapBox').classList.contains('big')); };
 
 // ---------- sucesos de la simulación ----------
 function react(quiet) {

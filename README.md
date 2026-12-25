@@ -9,7 +9,7 @@ Juego de estrategia en tiempo real, original, pensado para jugarse en el navegad
 
 **Campaña:** los primeros niveles enseñan y cada uno abre algo nuevo. Los mapas se generan distintos en cada intento.
 
-El mundo, los nombres, los modelos, los mapas y los sonidos son propios y se generan por código. Las frases están grabadas con voces de España; `python3 tools/voces.py <carpeta>` las corta de los mp3 originales y monta `assets/`.
+El mundo, los nombres, los modelos, los mapas y los sonidos son propios y casi todo se genera por código (el pico es una grabación). Las frases están grabadas con voces de España; `python3 tools/voces.py <carpeta>` las corta de los mp3 originales y monta `assets/`.
 
 ## Jugar en local
 

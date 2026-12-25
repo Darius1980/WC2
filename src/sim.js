@@ -4,6 +4,8 @@ import { N, DT, TPS, POP_MAX, UNITS, BUILDINGS, UPGRADES, RES } from './data.js'
 import { makeMap, idx, GRASS, SAND, WATER, ROCK, START } from './map.js';
 import { findPath, clearLine } from './path.js';
 
+const DIG = { amber: 2.4, wood: 4 };  // segundos de faena por carga (múltiplos de 0,8: un golpe cada vez)
+const ELBOW = 0.74;           // hueco que guarda cada obrero con los demás mientras trabaja
 const REACH = 1.1;            // distancia a la que un obrero alcanza lo que trabaja
 const LOAD = 8;
 const inMap = (x, y) => x >= 0 && y >= 0 && x < N && y < N;
@@ -96,7 +98,7 @@ export class Sim {
 
   addUnit(own, type, x, y) {
     const p = this.s.players[own];
-    const hp = UNITS[type].hp + (type === 'melee' && p.f === 'orcos' ? 5 : 0);
+    const hp = UNITS[type].hp + (type === 'melee' && p.f === 'orcos' ? 0 : 0);
     return this.add({ k: 'u', type, own, x, y, px: x, py: y, a: own ? 0.8 : -2.3, hp, max: hp, cd: 0, o: { t: 'idle' }, carry: null, hitT: -999, atkT: -999, burn: 0 });
   }
   addBuilding(own, type, tx, ty, done) {
@@ -359,7 +361,7 @@ export class Sim {
     const d = UNITS[u.type], p = this.s.players[u.own], s = this.s, o = u.o;
     u.px = u.x; u.py = u.y; u.mv = 0;
     if (u.cd > 0) u.cd -= DT;
-    if (p.f === 'humanos' && u.hp < u.max && s.tick - Math.max(u.hitT, u.atkT) > 4 * TPS && s.tick % 10 === 0) u.hp = Math.min(u.max, u.hp + 2);
+    if (p.f === 'humanos' && u.hp < u.max && s.tick - Math.max(u.hitT, u.atkT) > 3 * TPS && s.tick % 10 === 0) u.hp = Math.min(u.max, u.hp + 2);
     const scan = (s.tick + u.id) % 8 === 0;
     switch (o.t) {
       case 'idle':
@@ -471,7 +473,7 @@ export class Sim {
     const arm = e.k === 'u' ? UNITS[e.type].arm + (e.type === 'worker' ? 0 : p.arm) : BUILDINGS[e.type].arm;
     e.hp -= Math.max(1, dmg - arm);
     e.hitT = s.tick;
-    if (s.players[src.own].f === 'orcos' && e.k === 'u') e.burn = 2;
+    if (s.players[src.own].f === 'orcos' && e.k === 'u') e.burn = 1.6;
     this.emit('hit', e, { f: s.players[src.own].f });
     if (e.hp <= 0) return this.kill(e, src.own);
     if (e.k === 'u' && e.type !== 'worker' && e.o.t === 'idle' && src.id) this.order(e, { t: 'attack', id: src.id, auto: { t: 'move', x: e.x, y: e.y }, ox: e.x, oy: e.y });
@@ -484,6 +486,45 @@ export class Sim {
     this.remove(e);
   }
 
+  // Sitio propio alrededor de lo que se trabaja (veta, árbol o edificio). Reparte a los obreros por
+  // los lados: puntúa mejor lo cercano, pero también lo que queda lejos de los compañeros.
+  claim(u, t) {
+    const S = t.size, busy = [], out = [];
+    for (const e of this.s.ents) if (e.k === 'u' && e !== u && e.o.sp && Math.abs(e.o.sp[0] - u.x) < 40) busy.push(e.o.sp);
+    for (const d of [0.42, 1.04]) {                        // primera fila y, si está llena, otra detrás
+      const L = S + 2 * d, n = Math.max(1, Math.floor(L / ELBOW)), a = t.tx - d, b = t.ty - d;
+      for (let side = 0; side < 4; side++) for (let i = 0; i < n; i++) {
+        const k = (L * i) / n, [x, y] = side === 0 ? [a + k, b] : side === 1 ? [a + L, b + k] : side === 2 ? [a + L - k, b + L] : [a, b + L - k];
+        if (this.blocked(Math.floor(x), Math.floor(y)) || (u.o.no || []).some(q => Math.hypot(q[0] - x, q[1] - y) < 0.1)) continue;
+        let near = 2.2;
+        for (const q of busy) near = Math.min(near, Math.hypot(q[0] - x, q[1] - y));
+        if (near >= ELBOW - 0.04) out.push([Math.hypot(x - u.x, y - u.y) - near * 1.1, x, y]);
+      }
+      if (out.length) break;
+    }
+    out.sort((p, q) => p[0] - q[0]);
+    return out[0] ? out[0].slice(1) : null;
+  }
+  // Lleva al obrero a su sitio. Devuelve 1 si ya puede trabajar, 0 si va de camino y -1 si no hay forma de llegar.
+  settle(u, t) {
+    const o = u.o, key = t.tx + t.ty * N, there = () => this.gap(u.x, u.y, t) < REACH;
+    if (o.sk !== key) { o.sk = key; o.sp = this.claim(u, t); o.no = null; u.path = null; }
+    if (!o.sp) {                                           // todo ocupado: se arrima como pueda
+      if (there()) { u.path = null; return 1; }
+      return this.travel(u, { x0: t.tx, y0: t.ty, x1: t.tx + t.size, y1: t.ty + t.size, r: 1 }) ? -1 : 0;
+    }
+    const [x, y] = o.sp;
+    if (Math.hypot(x - u.x, y - u.y) < 0.06) { u.path = null; return 1; }
+    const X = Math.floor(x), Y = Math.floor(y);
+    if (!this.travel(u, { x0: X, y0: Y, x1: X + 1, y1: Y + 1, r: 0 }, o.sp)) return 0;
+    const ok = u.ok; u.path = null;
+    if (Math.hypot(x - u.x, y - u.y) < 0.06) return 1;
+    if (ok && there()) { o.sp = [u.x, u.y]; return 1; }
+    (o.no ||= []).push(o.sp);                              // no se llega a ese sitio: probar otro
+    o.sp = o.no.length < 6 ? this.claim(u, t) : null;
+    return 0;
+  }
+
   doGather(u) {
     const o = u.o, s = this.s, p = s.players[u.own];
     if (o.ph === 'ret') {
@@ -494,25 +535,27 @@ export class Sim {
         const n = u.carry.n + (u.carry.r === 'wood' ? Math.round(u.carry.n * (BUILDINGS[b.type].bonus || 0)) : 0);
         p[u.carry.r] += n; p.stats[u.carry.r] += n;
         this.emit('drop', u, { r: u.carry.r });
-        u.carry = null; o.ph = 'go'; o.drop = null; u.path = null; u.fails = 0;
+        u.carry = null; o.ph = 'go'; o.sk = null; o.full = false; o.drop = null; u.path = null; u.fails = 0;
       } else if (this.travel(u, { x0: b.tx, y0: b.ty, x1: b.tx + b.size, y1: b.ty + b.size, r: 1 })) { u.path = null; o.drop = null; }
       return;
     }
     let t;
     if (o.res === 'wood') {
-      if (o.tile === null || !s.wood[o.tile]) { o.tile = this.nearTree(u.x, u.y); u.path = null; o.w = 0; }
+      if (o.tile === null || !s.wood[o.tile]) { o.tile = this.freeTree(u); u.path = null; o.w = 0; }
       if (o.tile === null) return this.order(u, { t: 'idle' });
       t = { tx: o.tile % N, ty: (o.tile / N) | 0, size: 1 };
     } else {
       t = this.get(o.id);
       if (!t) { t = this.nearVein(u.x, u.y, 14); u.path = null; o.w = 0; if (!t) { if (u.carry) o.ph = 'ret'; else this.order(u, { t: 'idle' }); return; } o.id = t.id; }
     }
-    if (this.gap(u.x, u.y, t) < REACH) {
-      u.path = null; u.fails = 0;
+    const at = this.settle(u, t);
+    if (o.res === 'wood' && !o.sp && !o.full) { o.full = true; o.tile = this.freeTree(u); u.path = null; return; }     // árbol sin hueco: otro cercano
+    if (at > 0) {
+      u.fails = 0;
       u.a = Math.atan2(t.tx + t.size / 2 - u.x, t.ty + t.size / 2 - u.y);
       o.w = (o.w || 0) + DT; u.work = o.res;
       if (Math.floor(o.w / 0.8) !== Math.floor((o.w - DT) / 0.8)) { u.atkT = s.tick; this.emit('work', u, { r: o.res, tx: t.tx + t.size / 2, ty: t.ty + t.size / 2 }); }
-      if (o.w >= 4) {
+      if (o.w >= DIG[o.res]) {
         o.w = 0;
         let n = LOAD;
         if (o.res === 'wood') {
@@ -523,25 +566,36 @@ export class Sim {
           n = 3;
           const v = this.nearVein(u.x, u.y, 14); if (v && v.amt > 0) o.id = v.id;
         }
-        u.carry = { r: o.res, n }; o.ph = 'ret';
+        u.carry = { r: o.res, n }; o.ph = 'ret'; o.sp = o.sk = null;
       }
-    } else if (this.travel(u, { x0: t.tx, y0: t.ty, x1: t.tx + t.size, y1: t.ty + t.size, r: 1 })) {
+    } else if (at < 0) {
       const bad = !u.ok;
-      u.path = null;
+      u.path = null; o.sk = null;
       if (bad) {
         o.miss = (o.miss || 0) + 1;
         if (o.miss > 3) return this.order(u, { t: 'idle' });
-        if (o.res === 'wood') o.tile = this.nearTree(u.x, u.y);
+        if (o.res === 'wood') o.tile = this.freeTree(u);
       }
     }
+  }
+  // El árbol más cercano que tenga hueco para otro leñador
+  freeTree(u) {
+    let first = null;
+    for (let k = 0; k < 10; k++) {
+      const t = this.nearTree(u.x, u.y, 16, k);
+      if (t === null || t === first) break;
+      first ??= t;
+      if (this.claim(u, { tx: t % N, ty: (t / N) | 0, size: 1 })) return t;
+    }
+    return first;
   }
 
   doBuild(u) {
     const b = this.get(u.o.id);
     if (!b) return this.order(u, { t: 'idle' });
     if (b.prog >= 1 && b.hp >= b.max) return this.afterBuild(u, b);
-    if (this.gap(u.x, u.y, b) < REACH) {
-      u.path = null;
+    const at = this.settle(u, b);
+    if (at > 0) {
       u.a = Math.atan2(b.x - u.x, b.y - u.y);
       u.work = 'build';
       if ((this.s.tick + u.id) % 14 === 0) { u.atkT = this.s.tick; this.emit('work', u, { r: 'build', tx: b.x, ty: b.y }); }
@@ -550,8 +604,8 @@ export class Sim {
         b.prog += f; b.hp = Math.min(b.max, b.hp + b.max * 0.9 * f);
         if (b.prog >= 1) { b.prog = 1; this.recount(); this.emit('built', b); this.afterBuild(u, b); }
       } else b.hp = Math.min(b.max, b.hp + b.max * f * 0.6);
-    } else if (this.travel(u, { x0: b.tx, y0: b.ty, x1: b.tx + b.size, y1: b.ty + b.size, r: 1 })) {
-      if (!u.ok) this.order(u, { t: 'idle' }); else u.path = null;
+    } else if (at < 0) {
+      if (!u.ok) this.order(u, { t: 'idle' }); else { u.path = null; u.o.sk = null; }
     }
   }
   afterBuild(u, b) {
@@ -564,9 +618,10 @@ export class Sim {
     this.order(u, { t: 'idle' });
   }
 
-  // Empuja con suavidad a las unidades que se pisan. Los obreros en faena se atraviesan.
+  // Empuja con suavidad a las unidades que se pisan. Los obreros en faena no se mueven de su sitio;
+  // los que van y vienen se esquivan siempre por el mismo lado, para no atascarse de frente.
   separate() {
-    const cells = new Map(), us = this.s.ents.filter(e => e.k === 'u' && e.o.t !== 'gather' && e.o.t !== 'build');
+    const busy = e => e.o.t === 'gather' || e.o.t === 'build', cells = new Map(), us = this.s.ents.filter(e => e.k === 'u' && (!busy(e) || e.mv));
     for (const u of us) { const k = (u.x | 0) + (u.y | 0) * N; const c = cells.get(k); if (c) c.push(u); else cells.set(k, [u]); }
     for (const u of us) {
       const X = u.x | 0, Y = u.y | 0;
@@ -576,9 +631,12 @@ export class Sim {
         for (const v of c) {
           if (v.id <= u.id) continue;
           let dx = v.x - u.x, dy = v.y - u.y, d = Math.hypot(dx, dy);
-          const min = UNITS[u.type].r + UNITS[v.type].r;
+          const bu = busy(u), bv = busy(v);
+          if (bu !== bv) continue;
+          const min = bu ? 0.5 : UNITS[u.type].r + UNITS[v.type].r;
           if (d >= min) continue;
           if (d < 0.01) { dx = Math.cos(u.id); dy = Math.sin(u.id); d = 1; }
+          if (bu) [dx, dy] = [dx * 0.4 - dy * 0.5, dy * 0.4 + dx * 0.5];
           const f = ((min - d) / d) * 0.3, fu = u.mv === v.mv ? 0.5 : u.mv ? 0.75 : 0.25;
           this.nudge(u, -dx * f * fu * 2, -dy * f * fu * 2);
           this.nudge(v, dx * f * (1 - fu) * 2, dy * f * (1 - fu) * 2);

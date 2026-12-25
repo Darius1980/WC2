@@ -4,6 +4,8 @@ import { N, UNITS, BUILDINGS, FACTIONS, TPS } from './data.js';
 import { idx, noise2, rng, WATER, ROCK, SAND } from './map.js';
 import { unitModels, buildingModels, props, merge } from './models.js';
 
+const SCALE = 0.78;           // tamaño de los personajes respecto a los edificios
+
 const M = new T.Matrix4(), M2 = new T.Matrix4(), M3 = new T.Matrix4(), Q = new T.Quaternion(), E = new T.Euler(), A = new T.Vector3(), S = new T.Vector3(), COL = new T.Color();
 const trs = (m, x, y, z, ry = 0, s = 1, sy = s, rx = 0, rz = 0) => m.compose(A.set(x, y, z), Q.setFromEuler(E.set(rx, ry, rz)), S.set(s, sy, s));
 const CHUNK = 16;
@@ -348,7 +350,7 @@ export class Renderer {
         chop = big * (k < 0.18 ? 0.75 : k < 0.62 ? 0.75 - 1.95 * (1 - Math.cos((k - 0.18) / 0.44 * Math.PI)) / 2 : k < 0.8 ? -1.2 : -1.2 + 1.95 * ((k - 0.8) / 0.2) ** 2);
         hit = Math.max(0, chop) / 0.75;
       }
-      const swing = Math.sin(e.ph) * 0.65 * e.gm, bob = Math.abs(Math.sin(e.ph)) * 0.06 * e.gm + Math.sin(time * 2.2 + e.id) * 0.012, sc = 1.18;
+      const swing = Math.sin(e.ph) * 0.65 * e.gm, bob = Math.abs(Math.sin(e.ph)) * 0.06 * e.gm + Math.sin(time * 2.2 + e.id) * 0.012, sc = SCALE;
       trs(M2, x + Math.sin(e.va) * hit * 0.1, h + bob * sc, y + Math.cos(e.va) * hit * 0.1, e.va, sc, sc * (1 + 0), e.type === 'siege' ? 0 : hit * 0.14, e.type === 'siege' ? 0 : swing * (e.type === 'rider' ? 0.05 : 0.1));
       const flash = tick - e.hitT < 2;
       for (const p of this.units[f][e.type]) {
@@ -362,10 +364,10 @@ export class Renderer {
       if (e.carry) { trs(M3, 0, 0.72, -0.3, 0, 0.9); M.multiplyMatrices(M2, M3); put(e.carry.r === 'wood' ? this.logs : this.gems, M); }
       if (e.burn > 0 && Math.random() < dt * 6) this.burst(x, y, h + 0.6, 1, ['#ff9a2b', '#ffd15a'], 0.3, 0.06, 1.2, -0.5, 0.5);
       const R = UNITS[e.type].r;
-      if (on) { trs(M, x, h + 0.07, y, 0, R * 1.5 + 0.08); put(this.rings, M, e.own ? '#ff5a4a' : '#ffffff'); }
-      else if (e.own) { trs(M, x, h + 0.06, y, 0, R * 1.35); put(this.rings, M, '#e2453a'); }
+      if (on) { trs(M, x, h + 0.07, y, 0, R * 1.2 + 0.08); put(this.rings, M, e.own ? '#ff5a4a' : '#ffffff'); }
+      else if (e.own) { trs(M, x, h + 0.06, y, 0, R * 1.1); put(this.rings, M, '#e2453a'); }
       const q = e.hp / e.max;
-      if (on || q < 0.999) bar(x, h + (e.type === 'siege' ? 2 : e.type === 'rider' ? 2.35 : 1.6), y, e.type === 'siege' || e.type === 'rider' ? 1.1 : 0.75, q, hpCol(e, q));
+      if (on || q < 0.999) bar(x, h + (e.type === 'siege' ? 2 : e.type === 'rider' ? 2.35 : 1.6) * 0.7, y, e.type === 'siege' || e.type === 'rider' ? 0.9 : 0.6, q, hpCol(e, q));
     }
 
     for (const q of s.proj) {
