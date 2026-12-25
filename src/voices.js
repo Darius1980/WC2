@@ -1,6 +1,8 @@
 // Frases de cada bando, grabadas con voces de España (assets/voces-<bando>.mp3).
 // Si la grabación no se puede cargar, las lee la voz de España del dispositivo.
 import { CLIPS } from './voices-data.js';
+// Provisional: la grabación humana de «¡Victoria!» no sonaba a España. Hasta tener la nueva, el soldado grita «¡Por Valdoro!».
+CLIPS.humanos.victoria = [CLIPS.humanos.soldado_ataca[0]];
 
 const L = {
   humanos: {

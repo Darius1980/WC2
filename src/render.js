@@ -339,12 +339,21 @@ export class Renderer {
       if (e.va === undefined) { e.va = e.a; e.ph = e.id; e.gm = 0; }
       let da = e.a - e.va; da -= Math.round(da / 6.2832) * 6.2832; e.va += da * Math.min(1, dt * 12);
       e.gm += ((e.mv ? 1 : 0) - e.gm) * Math.min(1, dt * 12); e.ph += dt * (e.type === 'siege' ? 7 : 12) * (e.mv ? 1 : 0);
-      const since = (tick - e.atkT) / TPS, hit = since < 0.4 ? Math.sin((since / 0.4) * Math.PI) : 0, wind = since >= 0 && since < 0.12 ? 1 : 0;
+      const since = (tick - e.atkT) / TPS; let hit = since < 0.4 ? Math.sin((since / 0.4) * Math.PI) : 0; const wind = since >= 0 && since < 0.12 ? 1 : 0;
+      // El obrero lleva la herramienta de su tarea. Alza y descarga de modo que el golpe caiga justo cuando suena.
+      const job = e.type !== 'worker' ? '' : e.o.t === 'gather' ? e.o.res : e.o.t === 'build' ? 'build' : e.o.t === 'attack' ? 'fight' : '';
+      let chop = null;
+      if (job && job !== 'fight' && !e.mv && since < 1) {
+        const c = job === 'build' ? 14 / TPS : 0.8, k = Math.min(1, (since + alpha / TPS) / c), big = job === 'build' ? 0.65 : 1;
+        chop = big * (k < 0.18 ? 0.75 : k < 0.62 ? 0.75 - 1.95 * (1 - Math.cos((k - 0.18) / 0.44 * Math.PI)) / 2 : k < 0.8 ? -1.2 : -1.2 + 1.95 * ((k - 0.8) / 0.2) ** 2);
+        hit = Math.max(0, chop) / 0.75;
+      }
       const swing = Math.sin(e.ph) * 0.65 * e.gm, bob = Math.abs(Math.sin(e.ph)) * 0.06 * e.gm + Math.sin(time * 2.2 + e.id) * 0.012, sc = 1.18;
       trs(M2, x + Math.sin(e.va) * hit * 0.1, h + bob * sc, y + Math.cos(e.va) * hit * 0.1, e.va, sc, sc * (1 + 0), e.type === 'siege' ? 0 : hit * 0.14, e.type === 'siege' ? 0 : swing * (e.type === 'rider' ? 0.05 : 0.1));
       const flash = tick - e.hitT < 2;
       for (const p of this.units[f][e.type]) {
-        const r = p.role === 'legL' ? swing : p.role === 'wheel' ? (e.ph * 0.9) % 6.2832 : p.role === 'legR' ? -swing : p.role === 'arm' ? (e.type === 'siege' ? hit * 1.7 : e.type === 'rider' ? hit * 0.35 - 0.05 : e.type === 'ranged' ? 0 : hit * 1.5 - wind * 0.4 - 0.1) : 0;
+        if (p.tool && p.tool !== job) continue;
+        const r = p.role === 'legL' ? swing : p.role === 'wheel' ? (e.ph * 0.9) % 6.2832 : p.role === 'legR' ? -swing : p.role === 'arm' ? (chop !== null ? chop : e.type === 'siege' ? hit * 1.7 : e.type === 'rider' ? hit * 0.35 - 0.05 : e.type === 'ranged' ? 0 : hit * 1.5 - wind * 0.4 - 0.1) : 0;
         trs(M3, p.at[0], p.at[1] + (p.role[0] === 'l' ? -bob : 0), p.at[2], 0, p.role === 'arm' && e.type === 'ranged' ? 1 + hit * 0.18 : 1, undefined, r); M.multiplyMatrices(M2, M3);
         put(p.mesh, M);
         if (flash) p.mesh.setColorAt(p.mesh.count - 1, COL.setRGB(2.4, 2.1, 2));
@@ -397,7 +406,7 @@ export class Renderer {
       sc.remove(g);
     };
     for (const f of Object.keys(FACTIONS)) {
-      for (const t of Object.keys(UNITS)) shot(`${f}.${t}`, this.geo.u[f][t].map(p => [p.geo, p.at]));
+      for (const t of Object.keys(UNITS)) shot(`${f}.${t}`, this.geo.u[f][t].filter(p => !p.tool || p.tool === 'amber').map(p => [p.geo, p.at]));
       for (const t of Object.keys(BUILDINGS)) shot(`${f}.${t}`, [[this.geo.b[f][t], [0, 0, 0]]]);
     }
     shot('wood', [[this.geo.p.log, [0, 0, 0]]], 0.5); shot('amber', [[this.geo.p.gem, [0, 0, 0]]]); shot('food', [[this.geo.p.food, [0, 0, 0]]]); shot('steel', [[this.geo.p.ingot, [0, 0, 0]]]); shot('vein', [[this.geo.p.vein, [0, 0, 0]]]);

@@ -2,7 +2,7 @@
 // resonancias desafinadas entre sí (madera, piedra, metal), para que no suenen a notas.
 // Volumen de pico de cada efecto. Se preparan tres variantes de cada uno al empezar.
 const LEVEL = {
-  chop: 0.5, mine: 0.42, hammer: 0.34, unloadWood: 0.3, unloadGold: 0.22, hit: 0.5, arrow: 0.3, fling: 0.3, catapult: 0.6, boom: 0.9, collapse: 0.95, fall: 0.4, tree: 0.55,
+  chop: 0.5, mine: 0.5, hammer: 0.34, unloadWood: 0.3, unloadGold: 0.22, hit: 0.5, arrow: 0.3, fling: 0.3, catapult: 0.6, boom: 0.9, collapse: 0.95, fall: 0.4, tree: 0.55,
   built: 0.5, forge: 0.35, spawn: 0.3, alert: 0.6, tap: 0.14, go: 0.12, no: 0.35, place: 0.5, win: 0.6, lose: 0.7,
 };
 const LONG = { win: 2.6, lose: 2.8, collapse: 2.6, tree: 1.6, boom: 1.3, alert: 1.4, catapult: 0.9 };
@@ -62,7 +62,21 @@ export class Sound {
   body(freqs, dur, { v = 0.3, q = 9, at = 0 } = {}) { const r = rnd(0.9, 1.12); freqs.forEach((f, i) => this.hiss(f * r * rnd(0.97, 1.03), dur * (1 - i * 0.15), { v: v * (1.6 - i * 0.3), q, at })); }
   thud(v, at = 0, f = 110, dur = 0.14) { this.hiss(f * rnd(0.9, 1.1), dur, { v: v * 1.6, type: 'lowpass', to: f * 0.5, at }); }
   wood(v, at = 0) { this.hiss(2600, 0.018, { v: v * 0.7, type: 'highpass', at }); this.body([260, 590, 1130], 0.24, { v: v * 0.9, q: 6, at }); this.thud(v * 0.8, at, 110, 0.2); }
-  stone(v, at = 0) { this.hiss(4200, 0.014, { v: v * 0.6, type: 'highpass', at }); this.body([2140, 3390, 4870], 0.18, { v: v * 0.5, q: 14, at }); this.thud(v * 0.45, at, 170, 0.14); }
+  // Pico de acero contra roca: chasquido seco, tintineo muy corto del hierro, crujido de la piedra y golpe sordo.
+  // Los parciales van muy juntos y se apagan a distinta velocidad, así que se oye metal y no una nota.
+  pick(v, at = 0) {
+    const c = this.ctx, t = c.currentTime + at, r = rnd(0.94, 1.07);
+    this.hiss(3000, 0.007, { v: v * 1.5, type: 'highpass', at, atk: 0.0004 });
+    for (const [f, a, d] of [[1870, 0.1, 0.05], [2630, 0.2, 0.09], [2790, 0.14, 0.07], [3940, 0.2, 0.11], [4310, 0.13, 0.08], [5870, 0.13, 0.06], [7450, 0.08, 0.04]]) {
+      const o = c.createOscillator(), g = c.createGain(), end = t + d * rnd(1.6, 2.1);
+      o.frequency.setValueAtTime(f * r * rnd(0.985, 1.015) * 1.01, t); o.frequency.exponentialRampToValueAtTime(f * r, t + 0.012);
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v * a * rnd(0.6, 1.1), t + 0.0008); g.gain.exponentialRampToValueAtTime(0.0001, end);
+      o.connect(g).connect(this.out); o.start(t); o.stop(end + 0.02);
+    }
+    this.hiss(1500, 0.055, { v: v * 2.4, q: 0.7, to: 700, at: at + 0.001, atk: 0.001 });
+    this.thud(v * 2.2, at, 210, 0.08);
+    for (let i = 0; i < 5; i++) this.hiss(rnd(1800, 5200), rnd(0.008, 0.022), { v: v * rnd(0.08, 0.28), q: 1.5, at: at + 0.05 + rnd(0, 1) ** 1.4 * 0.24, atk: 0.0006 });
+  }
   metal(v, at = 0, dur = 0.42) { this.hiss(5000, 0.012, { v: v * 0.6, type: 'highpass', at }); this.body([1730, 2890, 4310, 5870], dur, { v: v * 0.5, q: 32, at }); }
   crumble(v, n, dur, at = 0) { for (let i = 0; i < n; i++) this.hiss(rnd(350, 1900), rnd(0.03, 0.1), { v: v * rnd(0.2, 0.6), q: 2, at: at + rnd(0, 1) ** 1.6 * dur }); }
 
@@ -81,7 +95,7 @@ export class Sound {
     const v = 1;
     switch (name) {
       case 'chop': this.wood(0.5 * v); if (Math.random() < 0.4) this.crumble(0.12 * v, 3, 0.15, 0.05); break;
-      case 'mine': this.stone(0.55 * v); this.crumble(0.16 * v, 4, 0.22, 0.05); break;
+      case 'mine': this.pick(0.5 * v); break;
       case 'hammer': this.wood(0.32 * v); break;
       case 'unloadWood': for (const t of [0, 0.09, 0.15]) this.wood(0.2 * v, t); break;
       case 'unloadGold': for (let i = 0; i < 5; i++) this.body([3870, 5230, 7010], 0.14, { v: 0.09 * v, q: 26, at: i * 0.035 + rnd(0, 0.02) }); this.thud(0.15 * v); break;

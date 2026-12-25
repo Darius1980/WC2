@@ -82,12 +82,34 @@ const topknot = [P(ball(7), C.soot, { p: [0, 1.02, 0.1], s: [0.1, 0.06, 0.12] })
 const wheel = r => [P(torus(r, r * 0.17, 6.3, 14), C.dark, { r: [0, Math.PI / 2, 0] }), [0, 1, 2].map(i => P(box(0.05, r * 2, r * 0.17), C.wood, { r: [i * 1.047, 0, 0] })), P(cyl(r * 0.24, r * 0.24, 0.13, 8), C.iron, { r: [0, 0, Math.PI / 2] })];
 const wheels = (x, r, zs) => zs.flatMap(z => [-x, x].map(X => ({ role: 'wheel', at: [X, r, z], geo: merge(wheel(r)) })));
 
+// Herramientas del obrero. Se modelan de pie, con la mano en el origen y el filo hacia delante (+z),
+// y se colocan en la mano ya inclinadas. Cada una es una pieza aparte: solo se dibuja la del trabajo en curso.
+const blade = (pts, d) => { const g = new T.ExtrudeGeometry(new T.Shape(pts.map(([z, y]) => new T.Vector2(z, y))), { depth: d, bevelEnabled: false }); return g.translate(0, 0, -d / 2).rotateY(-Math.PI / 2); };
+const shaft = (h, r, col, y0 = -0.16) => P(cyl(r, r * 1.15, h, 6), col, { p: [0, y0 + h / 2, 0] });
+const spike = (k, y, len, w, col) => [P(cyl(w * 0.62, w, len * 0.55, 6), col, { p: [0, y - 0.01, k * len * 0.27], r: [k * (Math.PI / 2 + 0.12), 0, 0] }), P(cone(w * 0.62, len * 0.55, 6), col, { p: [0, y - 0.07, k * len * 0.78], r: [k * (Math.PI / 2 + 0.34), 0, 0] })];
+const axeHead = (y, k) => blade([[-0.07, y - 0.055], [0.05, y - 0.05], [0.17 * k, y - 0.17 * k], [0.25 * k, y - 0.08 * k], [0.27 * k, y], [0.25 * k, y + 0.08 * k], [0.17 * k, y + 0.17 * k], [0.05, y + 0.05], [-0.07, y + 0.055]], 0.05);
+const tools = {
+  humanos: {
+    wood: [shaft(0.7, 0.026, C.wood), P(axeHead(0.45, 1), C.steel)],
+    amber: [shaft(0.74, 0.027, C.wood), P(box(0.075, 0.1, 0.11), C.iron, { p: [0, 0.5, 0] }), spike(1, 0.5, 0.36, 0.045, C.steel), spike(-1, 0.5, 0.36, 0.045, C.steel)],
+    build: [shaft(0.48, 0.026, C.wood), P(box(0.13, 0.14, 0.3), C.iron, { p: [0, 0.32, 0.01] }), P(box(0.145, 0.155, 0.05), C.steel, { p: [0, 0.32, 0.16] })],
+    fight: [shaft(1.05, 0.024, C.wood, -0.45), P(box(0.24, 0.035, 0.035), C.iron, { p: [0, 0.6, 0] }), [-1, 0, 1].map(k => P(cone(0.02, 0.28, 5), C.steel, { p: [k * 0.1, 0.75, 0] }))],
+  },
+  orcos: {
+    wood: [shaft(0.72, 0.036, C.dark), P(axeHead(0.45, 1.15), C.slab), P(torus(0.05, 0.022, 6.3, 8), C.teal, { p: [0, 0.36, 0], r: [Math.PI / 2, 0, 0] })],
+    amber: [shaft(0.78, 0.036, C.dark), P(ball(7), C.leather, { p: [0, 0.52, 0], s: [0.07, 0.08, 0.09] }), spike(1, 0.52, 0.42, 0.058, C.bone), spike(-1, 0.52, 0.34, 0.058, C.bone)],
+    build: [shaft(0.5, 0.036, C.dark), P(cyl(0.11, 0.11, 0.34, 8), C.slab, { p: [0, 0.34, 0.01], r: [Math.PI / 2, 0, 0] }), P(torus(0.112, 0.022, 6.3, 10), C.leather, { p: [0, 0.34, 0.01] })],
+  },
+};
+const toolArms = (f, at, hand, tilt) => Object.entries(tools[f]).map(([tool, geo]) => ({ role: 'arm', tool, at, geo: merge(geo).rotateX(tilt).translate(...hand) }));
+
 export const unitModels = {
   humanos: {
     worker: () => [
       { role: 'body', at: [0, 0, 0], geo: merge(man(C.cloth, { beard: C.hair, hat: [P(cyl(0.29, 0.31, 0.035, 14), C.hay, { p: [0, 0.96, 0] }), P(lathe([[0.17, 0], [0.15, 0.12], [0.02, 0.17]], 10), C.hay, { p: [0, 0.96, 0] }), P(torus(0.165, 0.02, 6.3, 12), C.wine, { p: [0, 0.99, 0], r: [Math.PI / 2, 0, 0] })], extra: [P(box(0.22, 0.26, 0.05), C.wine, { p: [0, 0.38, 0.17], r: [-0.12, 0, 0] }), move(manArm(C.cloth, -1), -0.22, 0.62, 0)] })) },
       ...pair(0.085, 0.28, 0, leg(C.leather, 0.24, 0.06, C.dark)),
-      { role: 'arm', at: [0.22, 0.62, 0.02], geo: merge([manArm(C.cloth), pole(0.02, -0.42, 0.2, 0.62, 0.025, C.wood, [0.25, 0, 0]), P(box(0.05, 0.13, 0.22), C.steel, { p: [0.02, 0.17, 0.34], r: [0.25, 0, 0] })]) },
+      { role: 'arm', at: [0.22, 0.62, 0.02], geo: merge(manArm(C.cloth)) },
+      ...toolArms('humanos', [0.22, 0.62, 0.02], [0.02, -0.15, 0.19], 0.45),
     ],
     melee: () => [
       { role: 'body', at: [0, 0, 0], geo: merge(man(C.wine, { beard: C.hair, hat: helmet(0.92, true), extra: [
@@ -125,7 +147,8 @@ export const unitModels = {
     worker: () => [
       { role: 'body', at: [0, 0, 0], geo: merge(orc(C.hide2, { bulk: 0.88, hair: [P(torus(0.165, 0.03, 6.3, 12), C.teal, { p: [0, 0.96, 0.15], r: [Math.PI / 2 - 0.15, 0, 0] })], extra: [move(orcArm(-1), -0.3, 0.66, 0.02), P(box(0.14, 0.24, 0.05), C.teal, { p: [0, 0.32, 0.25] })] })) },
       ...pair(0.13, 0.27, 0, leg(C.orc2, 0.22, 0.085, C.leather)),
-      { role: 'arm', at: [0.3, 0.66, 0.02], geo: merge([orcArm(), pole(0.05, -0.5, 0.2, 0.6, 0.03, C.dark, [0.2, 0, 0]), P(new T.DodecahedronGeometry(0.13), C.slab, { p: [0.05, 0.12, 0.27], s: [0.7, 0.8, 1.5] })]) },
+      { role: 'arm', at: [0.3, 0.66, 0.02], geo: merge(orcArm()) },
+      ...toolArms('orcos', [0.3, 0.66, 0.02], [0.05, -0.28, 0.21], 0.45),
     ],
     melee: () => [
       { role: 'body', at: [0, 0, 0], geo: merge(orc(C.hide, { bulk: 1.12, hair: topknot, extra: [
