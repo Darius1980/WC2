@@ -194,6 +194,8 @@ export class Sim {
     const own = ws[0].own, seen = i => own !== 0 || this.s.vis[i];
     const site = this.s.ents.filter(e => e.k === 'b' && e.own === own && e.prog < 1 && this.gap(x, y, e) < 2).sort((a, b) => this.gap(x, y, a) - this.gap(x, y, b))[0];
     if (site) { this.build(ws, site); return 'work'; }
+    const hurt = this.damaged(own, x, y, 1.5)[0];
+    if (hurt) { this.repair(ws, hurt); return 'work'; }
     const v = this.nearVein(x, y, R), dv = v && seen(idx(Math.floor(v.x), Math.floor(v.y))) ? this.gap(x, y, v) : 99;
     const t = this.nearTree(x, y, 4), dt = t !== null && seen(t) ? this.gap(x, y, { tx: t % N, ty: (t / N) | 0, size: 1 }) : 99;
     if (dv < 99 && dv <= dt + 1) { this.gather(ws, 'amber', v.id); return 'work'; }
@@ -227,6 +229,22 @@ export class Sim {
     }
   }
   build(units, b) { for (const u of units) if (u.type === 'worker') this.order(u, { t: 'build', id: b.id }); }
+
+  // ---------- reparaciones ----------
+  damaged(own, x, y, r = 99) { return this.s.ents.filter(e => e.k === 'b' && e.own === own && e.prog >= 1 && e.hp < e.max && this.gap(x, y, e) < r).sort((a, b) => this.gap(x, y, a) - this.gap(x, y, b)); }
+  // Al terminar siguen con lo dañado que quede cerca y después vuelven a lo que hacían.
+  repair(units, b) {
+    for (const u of units) if (u.type === 'worker') {
+      const o = u.o, back = o.back || (o.t === 'gather' ? { res: o.res, tile: o.tile, id: o.id } : null);
+      this.order(u, { t: 'build', id: b.id, rep: true, back });
+    }
+  }
+  // Cada cual va al edificio dañado que tenga más cerca. Devuelve cuántos han encontrado algo.
+  repairAll(units) {
+    let n = 0;
+    for (const u of units) if (u.type === 'worker') { const b = this.damaged(u.own, u.x, u.y)[0]; if (b) { this.repair([u], b); n++; } }
+    return n;
+  }
 
   canPlace(own, type, tx, ty) {
     const s = BUILDINGS[type].size;
@@ -403,6 +421,8 @@ export class Sim {
     const scan = (s.tick + u.id) % 8 === 0;
     switch (o.t) {
       case 'idle':
+        // un obrero ocioso del jugador repara lo que tenga cerca cuando ya no le están pegando
+        if (scan && u.type === 'worker' && !p.ai) { const b = this.damaged(u.own, u.x, u.y, 9).find(e => s.tick - e.hitT > 5 * TPS); if (b) this.repair([u], b); }
         if (scan && u.type !== 'worker') {
           const e = this.enemyNear(u.own, u.x, u.y, d.sight);
           if (e) this.order(u, { t: 'attack', id: e.id, auto: { t: 'move', x: u.x, y: u.y }, ox: u.x, oy: u.y });
@@ -641,12 +661,20 @@ export class Sim {
       if (b.prog < 1) {
         b.prog += f; b.hp = Math.min(b.max, b.hp + b.max * 0.9 * f);
         if (b.prog >= 1) { b.prog = 1; this.recount(); this.emit('built', b); this.afterBuild(u, b); }
-      } else b.hp = Math.min(b.max, b.hp + b.max * f * 0.6);
+      } else {
+        b.hp = Math.min(b.max, b.hp + b.max * f * 0.6);
+        if (b.hp >= b.max) this.emit('fixed', b);
+      }
     } else if (at < 0) {
       if (!u.ok) this.order(u, { t: 'idle' }); else { u.path = null; u.o.sk = null; }
     }
   }
   afterBuild(u, b) {
+    if (u.o.rep) {
+      const more = this.damaged(u.own, u.x, u.y, 12)[0], back = u.o.back;
+      if (more) return this.repair([u], more);
+      if (back) return this.gather([u], back.res, back.res === 'wood' ? back.tile : back.id);
+    }
     const next = this.s.ents.filter(e => e.k === 'b' && e.own === u.own && e.prog < 1).sort((p, q) => this.gap(u.x, u.y, p) - this.gap(u.x, u.y, q))[0];
     if (next && this.gap(u.x, u.y, next) < 12) return this.build([u], next);
     const v = this.nearVein(u.x, u.y, 9), t = this.nearTree(u.x, u.y, 9);

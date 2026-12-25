@@ -21,7 +21,7 @@ const other = f => (f === 'humanos' ? 'orcos' : 'humanos');
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
 
 const R = new Renderer($('game')), snd = new Sound(), voz = new Voices(snd);
-let img, sim, mode = 'menu', paused = false, sel = [], placing = null, onlyMove = false, tip = 0, alertT = -99, warT = -99, sig = '', lvl = 0, pick0 = -1, goalH = '';
+let img, sim, mode = 'menu', paused = false, sel = [], placing = null, onlyMove = false, tip = 0, alertT = -99, raidT = -99, warT = -99, sig = '', lvl = 0, pick0 = -1, goalH = '';
 
 const G = window.juego = {
   voz, snd,                                  // también útil para probar desde la consola
@@ -77,7 +77,7 @@ function start(loaded) {
   sim = loaded || Sim.create({ map: kind, seed: (Math.random() * 1e6) | 0, level: L, players: [{ f: cfg.f }, { f: other(cfg.f), ai: L.foe }] });
   sim.s.level.i = lvl;
   voz.ready(sim.s.players[0].f);
-  mode = 'play'; paused = false; sel = []; tip = 0; goalH = ''; onlyMove = false; sig = ''; alertT = warT = -99; toastT = 0;
+  mode = 'play'; paused = false; sel = []; tip = 0; goalH = ''; onlyMove = false; sig = ''; alertT = raidT = warT = -99; toastT = 0;
   document.documentElement.style.setProperty('--me', FACTIONS[me().f].color);
   R.load(sim); mini.base = null;
   const hq = sim.mine(0, e => e.k === 'b')[0];
@@ -124,7 +124,8 @@ function command(t, smart) {                                       // devuelve t
     else if (t.e && t.e.k === 'v') { if (ws.length) sim.gather(ws, 'amber', t.e.id); const r = us.filter(u => u.type !== 'worker'); if (r.length) sim.move(r, t.e.x, t.e.y + 2, true); R.ping(t.e.x, t.e.y, '#ffd15a'); }
     else if (t.tile !== undefined) { if (ws.length) sim.gather(ws, 'wood', t.tile); const r = us.filter(u => u.type !== 'worker'); if (r.length) sim.move(r, t.x, t.y, true); R.ping(t.x, t.y, '#ffd15a'); }
     else if (t.e && t.e.k === 'b' && ws.length && (!smart || t.e.prog < 1 || t.e.hp < t.e.max || (BUILDINGS[t.e.type].drop && ws.some(w => w.carry)))) {
-      if (t.e.prog < 1 || t.e.hp < t.e.max) sim.build(ws, t.e);
+      if (t.e.prog < 1) sim.build(ws, t.e);
+      else if (t.e.hp < t.e.max) { sim.repair(ws, t.e); toast('A reparar: ' + NAMES[me().f][t.e.type][0]); }
       else if (BUILDINGS[t.e.type].drop && ws.some(w => w.carry)) ws.forEach(w => { if (w.carry) sim.order(w, { t: 'gather', res: w.carry.r, tile: null, id: null, ph: 'ret', drop: t.e.id }); });
       else return false;
       R.ping(t.e.x, t.e.y, '#7dffb0');
@@ -200,6 +201,7 @@ const say = (l, k) => { const u = l.find(e => e.own === 0 && e.k === 'u'); if (u
 const IC = {
   fight: '<svg viewBox="0 0 24 24"><path d="M3 3l9 9-2 2-7-7zm18 0v4l-9 9 2 2-2 2-3-3-4 4-2-2 4-4-3-3 2-2 2 2 9-9z"/></svg>',
   stop: '<svg viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></svg>',
+  fix: '<svg viewBox="0 0 24 24"><path d="M14 3l7 7-2 2-2-2L7 20l-3-3L14 7l-2-2z"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M5 7h14l-1 14H6zM9 3h6l1 2h4v1H4V5h4z"/></svg>',
 };
 const cost = c => `<em>${RES.filter(k => c[k]).map(k => `<u class="${me()[k] < c[k] ? 'no' : ''}"><img alt="${RES_NAME[k]}" src="${img[k]}">${c[k]}</u>`).join('')}</em>`;
@@ -208,7 +210,8 @@ function drawPanel() {
   if (R.sel.size !== sel.length) R.sel = new Set(sel.map(e => e.id));
   const p = me(), f = p.f, a = sel[0], nm = NAMES[f];
   const can = c => (sim.affords(0, c) ? 1 : 0);
-  const key = !a ? 'none' : [sel.map(e => e.id).join(), a.k, a.own, a.prog < 1, onlyMove, a.q && a.q.join(), BUILD_ORDER.map(t => can(BUILDINGS[t]) + '' + +sim.unlocked(0, t)).join(''), Object.values(UNITS).map(can).join(''), p.atk, p.arm, a.off, can(sim.upCost(0, 'atk')), can(sim.upCost(0, 'arm'))].join('|');
+  const broken = sim.damaged(0, 0, 0, 999).length > 0, hurt = a && a.k === 'b' && a.own === 0 && a.prog >= 1 && a.hp < a.max;
+  const key = !a ? 'none' : [broken, hurt, sel.map(e => e.id).join(), a.k, a.own, a.prog < 1, onlyMove, a.q && a.q.join(), BUILD_ORDER.map(t => can(BUILDINGS[t]) + '' + +sim.unlocked(0, t)).join(''), Object.values(UNITS).map(can).join(''), p.atk, p.arm, a.off, can(sim.upCost(0, 'atk')), can(sim.upCost(0, 'arm'))].join('|');
   if (key !== sig) {
     sig = key;
     const info = $('info'), acts = $('acts'), sc = acts.scrollLeft;
@@ -224,11 +227,18 @@ function drawPanel() {
       const x = el('button', 'x', '×'); x.setAttribute('aria-label', 'Quitar selección'); x.onclick = () => { select([]); drawPanel(); }; info.append(x);
       if (own && a.k === 'u') {
         const types = [...new Set(sel.map(e => e.type))];
+        const fixers = sel.filter(e => e.type === 'worker');
+        if (broken && fixers.length) add(`${IC.fix}<span>Reparar lo dañado</span>`, () => { sim.repairAll(fixers); snd.play('go'); voz.say(f, 'obrero_va'); }, 'on');
         if (types.length > 1) for (const t of types) { const l = sel.filter(e => e.type === t); add(`<img alt="" src="${img[f + '.' + t]}"><span>${nm[t][0]}</span><i>${l.length}</i>`, () => select(l)); }
         else if (a.type === 'worker') for (const t of BUILD_ORDER) if (sim.allowed(0, t)) add(`<img alt="" src="${img[f + '.' + t]}"><span>${nm[t][0]}</span>${cost(BUILDINGS[t])}`, () => startPlacing(t), sim.unlocked(0, t) && can(BUILDINGS[t]) ? '' : 'off').title = nm[t][1];
         if (sel.some(e => e.type !== 'worker')) add(`${IC.fight}<span>${onlyMove ? 'Solo moverse' : 'Avanzar y luchar'}</span>`, () => { onlyMove = !onlyMove; toast(onlyMove ? 'Irán sin pararse a luchar' : 'Lucharán con quien encuentren'); }, onlyMove ? '' : 'on');
         add(`${IC.stop}<span>Parar</span>`, () => sel.forEach(u => sim.order(u, { t: 'idle' })));
       } else if (own && a.k === 'b') {
+        if (hurt) add(`${IC.fix}<span>Reparar</span>`, () => {
+          const free = u => (u.o.t === 'idle' ? 0 : u.o.t === 'build' ? 60 : 12) + sim.gap(u.x, u.y, a), l = sim.mine(0, u => u.type === 'worker' && !(u.o.t === 'build' && u.o.id === a.id)).sort((x, y) => free(x) - free(y)).slice(0, 2);
+          if (!l.length) return deny('No tienes obreros libres para reparar');
+          sim.repair(l, a); snd.play('go'); voz.say(f, 'obrero_va'); toast(`${l.length > 1 ? 'Dos obreros van' : 'Un obrero va'} a repararlo`);
+        }, 'on');
         if (a.prog >= 1) {
           for (const t of Object.keys(UNITS)) if (UNITS[t].from === a.type && sim.allowed(0, t)) add(`<img alt="" src="${img[f + '.' + t]}"><span>${nm[t][0]}</span>${cost(UNITS[t])}`, () => {
             const r = sim.train(a, t);
@@ -252,6 +262,7 @@ function drawPanel() {
     if (a.k === 'v') t = a.amt ? `Quedan ${a.amt} de oro` : 'Casi agotada: rinde muy poco';
     else if (sel.length > 1) t = 'Toca el terreno, un enemigo o un recurso';
     else if (a.k === 'b' && a.prog < 1) t = `En obras: ${Math.floor(a.prog * 100)} %`;
+    else if (hurt) t = `Dañado. ${hp}`;
     else if (a.k === 'b' && a.own === 0 && BUILDINGS[a.type].gives) { const d = BUILDINGS[a.type]; t = `${hp}. Produce ${Object.entries(d.gives).map(([k, n]) => `${n} de ${RES_NAME[k]}`)} cada ${d.every} s` + (d.uses ? ` con ${d.uses.amber} de oro y ${d.uses.wood} de madera` : ''); }
     else if (a.k === 'b') t = `${hp}. ${NAMES[sim.s.players[a.own].f][a.type][1]}`;
     else { const q = sim.s.players[a.own]; t = `${hp}. Daño ${UNITS[a.type].dmg + (a.type === 'worker' ? 0 : q.atk * 2)}. ${NAMES[q.f][a.type][1]}`; }
@@ -348,14 +359,21 @@ function react(quiet) {
   for (const e of sim.events) {
     if (e.type === 'over') { if (mode === 'play') finish(e.win === 0); continue; }
     if (e.type === 'tree') R.fellTree(e.tile);
-    if (e.type === 'wave' && !quiet) { toast('Se acerca un ataque enemigo', true); snd.play('alert', 1, me().f); voz.say(me().f, 'ataque', 0, true); }
+    if (e.type === 'wave' && !quiet) { toast('Se acerca un ataque enemigo', true); }
     if (quiet) continue;
     const x = e.x ?? (e.tile % N), y = e.y ?? (e.tile / N) | 0, vis = e.own === 0 || sim.s.vis[idx(Math.max(0, Math.min(N - 1, x | 0)), Math.max(0, Math.min(N - 1, y | 0)))] === 2;
     if (e.type === 'built' && e.own === 0) { toast(`${NAMES[me().f][e.u][0]}: trabajo finalizado`); snd.play('built'); voz.say(me().f, 'hecho'); const b = sim.get(e.id); if (b) b.t1 = clock; }
     if (e.type === 'upgrade' && e.own === 0) { toast(`${NAMES[me().f][e.up][0]}: mejora lista`); snd.play('built'); voz.say(me().f, 'mejora'); }
     if (e.type === 'dry' && vis) { voz.say(me().f, 'veta'); toast('Una veta de oro está casi agotada: busca otra'); }
     if (e.type === 'spawn' && e.own === 0) { snd.play('spawn'); if (e.u !== 'worker') voz.say(me().f, 'lista', 12); }
-    if (e.type === 'hit' && e.own === 0 && t - alertT > 14 && !onScreen(e)) { alertT = t; mini.al = [x, y]; toast(e.k === 'b' ? '¡Atacan tu base!' : '¡Atacan a tus tropas!', true); snd.play('alert', 1, me().f); voz.say(me().f, 'ataque', 0, true); }
+    if (e.type === 'fixed' && e.own === 0) { toast(`${NAMES[me().f][e.u][0]}: reparado`); voz.say(me().f, 'hecho'); }
+    if (e.type === 'hit' && e.own === 0) {
+      // Es un ataque del enemigo si golpea un edificio, a un obrero o a tropas que defienden la base; no si has ido tú a por él.
+      const raid = e.k === 'b' || e.u === 'worker' || sim.s.ents.some(q => q.k === 'b' && q.own === 0 && Math.hypot(q.x - x, q.y - y) < 12);
+      if (raid && t - raidT > 20) { snd.play('alert', 1, me().f); voz.say(me().f, 'ataque', 0, true); }
+      if (raid) raidT = t;
+      if (t - alertT > 14 && !onScreen(e)) { alertT = t; mini.al = [x, y]; toast(e.k === 'b' ? '¡Atacan tu base!' : '¡Atacan a tus tropas!', true); }
+    }
     if (e.type === 'hit' && vis) warT = t;
     if (!vis) continue;
     const d = Math.hypot(x - R.look.x, y - R.look.z), v = Math.max(0, 1 - d / (R.look.d * 0.9));
