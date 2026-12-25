@@ -9,7 +9,7 @@ Juego de estrategia en tiempo real, original, pensado para jugarse en el navegad
 
 **Campaña:** los primeros niveles enseñan y cada uno abre algo nuevo. Los mapas se generan distintos en cada intento.
 
-El mundo, los nombres, los modelos, los mapas y la música son propios y se generan por código. Las frases las lee la voz en español del dispositivo.
+El mundo, los nombres, los modelos, los mapas y los sonidos son propios y se generan por código. Las frases las lee la voz en español del dispositivo.
 
 ## Jugar en local
 
@@ -38,7 +38,7 @@ No hay compilación ni dependencias que instalar. [three.js](https://threejs.org
 | `src/ai.js` | Rival automático y niveles |
 | `src/models.js`, `src/render.js` | Modelos 3D y dibujo |
 | `src/main.js`, `src/input.js` | Interfaz, partida guardada y controles |
-| `src/audio.js`, `src/voices.js` | Efectos, música y frases de cada bando |
+| `src/audio.js`, `src/voices.js` | Efectos, tambores y frases de cada bando |
 
 ## Pruebas
 

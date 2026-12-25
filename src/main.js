@@ -14,7 +14,7 @@ const store = {
   set(k, v) { try { localStorage.setItem('cenizaycorona.' + k, JSON.stringify(v)); } catch { /* sin almacenamiento: se juega igual */ } },
   del(k) { try { localStorage.removeItem('cenizaycorona.' + k); } catch { /* nada */ } },
 };
-const cfg = Object.assign({ f: 'humanos', done: {}, tips: true, sfx: true, voice: true, music: true, speed: 1, gfx: 'auto' }, store.get('cfg'));
+const cfg = Object.assign({ f: 'humanos', done: {}, tips: true, sfx: true, voice: true, drums: false, speed: 1, gfx: 'auto' }, store.get('cfg'));
 if (!FACTIONS[cfg.f]) cfg.f = 'humanos';
 const other = f => (f === 'humanos' ? 'orcos' : 'humanos');
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
@@ -23,7 +23,7 @@ const R = new Renderer($('game')), snd = new Sound(), voz = new Voices();
 let img, sim, mode = 'menu', paused = false, sel = [], placing = null, onlyMove = false, tip = 0, alertT = -99, warT = -99, sig = '', lvl = 0, pick0 = -1, goalH = '';
 
 const G = window.juego = {
-  voz,                                  // también útil para probar desde la consola
+  voz, snd,                                  // también útil para probar desde la consola
   get sim() { return sim; }, get R() { return R; }, get sel() { return sel; }, get mode() { return mode; },
   select, command, tapAt, startPlacing, movePlacing, get placing() { return placing; }, boxSelect, sameType,
   fast(sec) { for (let i = 0; i < sec * TPS; i++) { sim.step(); stepAI(sim); react(true); } },
@@ -332,14 +332,14 @@ function react(quiet) {
   for (const e of sim.events) {
     if (e.type === 'over') { if (mode === 'play') finish(e.win === 0); continue; }
     if (e.type === 'tree') R.fellTree(e.tile);
-    if (e.type === 'wave' && !quiet) { toast('Se acerca un ataque enemigo', true); snd.play('alert'); voz.say(me().f, 'ataque'); }
+    if (e.type === 'wave' && !quiet) { toast('Se acerca un ataque enemigo', true); snd.play('alert', 1, me().f); voz.say(me().f, 'ataque'); }
     if (quiet) continue;
     const x = e.x ?? (e.tile % N), y = e.y ?? (e.tile / N) | 0, vis = e.own === 0 || sim.s.vis[idx(Math.max(0, Math.min(N - 1, x | 0)), Math.max(0, Math.min(N - 1, y | 0)))] === 2;
     if (e.type === 'built' && e.own === 0) { toast(`${NAMES[me().f][e.u][0]}: trabajo finalizado`); snd.play('built'); voz.say(me().f, 'hecho'); const b = sim.get(e.id); if (b) b.t1 = clock; }
     if (e.type === 'upgrade' && e.own === 0) { toast(`${NAMES[me().f][e.up][0]}: mejora lista`); snd.play('built'); voz.say(me().f, 'mejora'); }
     if (e.type === 'dry' && vis) { voz.say(me().f, 'veta'); toast('Una veta de oro está casi agotada: busca otra'); }
     if (e.type === 'spawn' && e.own === 0) { snd.play('spawn'); if (e.u !== 'worker') voz.say(me().f, 'lista', 12); }
-    if (e.type === 'hit' && e.own === 0 && t - alertT > 14 && !onScreen(e)) { alertT = t; mini.al = [x, y]; toast(e.k === 'b' ? '¡Atacan tu base!' : '¡Atacan a tus tropas!', true); snd.play('alert'); voz.say(me().f, 'ataque'); }
+    if (e.type === 'hit' && e.own === 0 && t - alertT > 14 && !onScreen(e)) { alertT = t; mini.al = [x, y]; toast(e.k === 'b' ? '¡Atacan tu base!' : '¡Atacan a tus tropas!', true); snd.play('alert', 1, me().f); voz.say(me().f, 'ataque'); }
     if (e.type === 'hit' && vis) warT = t;
     if (!vis) continue;
     const d = Math.hypot(x - R.look.x, y - R.look.z), v = Math.max(0, 1 - d / (R.look.d * 0.9));
@@ -348,11 +348,12 @@ function react(quiet) {
     switch (e.type) {
       case 'work': if (e.r === 'wood') { snd.play('chop', v * 0.7); R.burst(e.tx, e.ty, h + 0.5, 4, ['#c08a52', '#8a5a36', '#5b9a4e'], 1.3, 0.055); } else if (e.r === 'amber') { snd.play('mine', v * 0.7); R.burst((x + e.tx) / 2, (y + e.ty) / 2, h + 0.5, 4, ['#ffb52e', '#ffe07a', '#8f8c86'], 1.3, 0.055); } else { snd.play('hammer', v * 0.7); R.burst(x, y, h + 0.5, 2, ['#d9c9b0', '#a5805c'], 1, 0.05); } break;
       case 'hit': snd.play('hit', v); R.burst(x, y, h + 0.6, 4, e.f === 'orcos' ? ['#ff9a2b', '#ffd15a'] : ['#fff3cf', '#c9d2d8'], 1.8, 0.055); break;
-      case 'make': if (e.own === 0) R.burst(x, y, h + 1.3, 5, e.r === 'food' ? ['#e3bb52', '#f3d69a'] : ['#dfe8ee', '#ff9a2b'], 0.7, 0.07, 2.4); break;
-      case 'shoot': snd.play('shoot', v); break;
+      case 'make': if (e.r === 'steel') snd.play('forge', v * 0.4); if (e.own === 0) R.burst(x, y, h + 1.3, 5, e.r === 'food' ? ['#e3bb52', '#f3d69a'] : ['#dfe8ee', '#ff9a2b'], 0.7, 0.07, 2.4); break;
+      case 'shoot': snd.play(e.kind === 'siege' ? 'catapult' : sim.s.players[e.own].f === 'orcos' ? 'fling' : 'arrow', v); break;
+      case 'drop': snd.play(e.r === 'wood' ? 'unloadWood' : 'unloadGold', v * 0.6); break;
       case 'boom': snd.play('boom', v); R.shake = Math.max(R.shake || 0, 0.18 * v); R.burst(x, y, 0.4, 16, e.f === 'orcos' ? ['#ff9a2b', '#ffd15a', '#5a4a42'] : ['#a9a294', '#d8cbb0', '#7a5031'], 3, 0.12, 3); break;
-      case 'die': { const big = e.k === 'b'; snd.play(big ? 'boom' : 'fall', v); if (big) R.shake = 0.35 * v; R.burst(x, y, h + (big ? 1 : 0.5), big ? 46 : 12, e.f === 'orcos' ? ['#c39458', '#efe3c4', '#23a596', '#7d8fa3'] : ['#e6dcc6', '#8e2440', '#a9a294', '#e2b23c'], big ? 3.6 : 2, big ? 0.17 : 0.1, big ? 4 : 2.6, 6, big ? 1.3 : 0.8); break; }
-      case 'tree': snd.play('fall', v * 0.6); break;
+      case 'die': { const big = e.k === 'b'; snd.play(big ? 'collapse' : 'fall', v); if (big) R.shake = 0.35 * v; R.burst(x, y, h + (big ? 1 : 0.5), big ? 46 : 12, e.f === 'orcos' ? ['#c39458', '#efe3c4', '#23a596', '#7d8fa3'] : ['#e6dcc6', '#8e2440', '#a9a294', '#e2b23c'], big ? 3.6 : 2, big ? 0.17 : 0.1, big ? 4 : 2.6, 6, big ? 1.3 : 0.8); break; }
+      case 'tree': snd.play('tree', v * 0.8); break;
     }
   }
   sim.events.length = 0;
@@ -375,14 +376,14 @@ function pauseMenu() {
     [oo('×' + cfg.speed, 'Velocidad'), () => { cfg.speed = cfg.speed === 1 ? 1.5 : cfg.speed === 1.5 ? 2 : 1; again(); }, 'opt'],
     [oo(sn(cfg.sfx), 'Efectos'), () => { cfg.sfx = snd.sfx = !cfg.sfx; again(); }, 'opt'],
     [oo(voz.spain.length ? sn(cfg.voice) : 'Falta voz de España', 'Voces'), () => { cfg.voice = voz.on = !cfg.voice; again(); }, 'opt'],
-    [oo(sn(cfg.music), 'Música'), () => { cfg.music = snd.music = !cfg.music; again(); }, 'opt'],
+    [oo(sn(cfg.drums), 'Tambores de fondo'), () => { cfg.drums = snd.music = !cfg.drums; again(); }, 'opt'],
     [oo(sn(cfg.tips), 'Consejos'), () => { cfg.tips = !cfg.tips; again(); }, 'opt'],
     [oo(G3[cfg.gfx], 'Gráficos'), () => { cfg.gfx = cfg.gfx === 'auto' ? 'alto' : cfg.gfx === 'alto' ? 'bajo' : 'auto'; R.setQuality(cfg.gfx === 'bajo' ? 0.6 : 1); again(); }, 'opt'],
     ['Seguir jugando', close], ['Guardar y salir', () => { autosave(); showMenu(); }, 'big alt'],
   ]);
 }
 function finish(win) {
-  mode = 'end'; store.del('save'); endPlacing(); snd.play(win ? 'win' : 'lose'); voz.say(me().f, win ? 'victoria' : 'derrota', 0, true); R.u.uFogOn.value = win ? 1 : 0;
+  mode = 'end'; store.del('save'); endPlacing(); snd.play(win ? 'win' : 'lose', 1, me().f); voz.say(me().f, win ? 'victoria' : 'derrota', 0, true); R.u.uFogOn.value = win ? 1 : 0;
   const f = me().f, first = win && (cfg.done[f] || 0) <= lvl, end = lvl === LEVELS.length - 1;
   if (first) { cfg.done[f] = lvl + 1; save(); }
   pick0 = -1;
@@ -440,7 +441,7 @@ function boot(data) {
   $('iA').src = img.amber; $('iW').src = img.wood; $('iF').src = img.food; $('iS').src = img.steel;
   R.quality = cfg.gfx === 'bajo' ? 0.6 : 1;
   R.resize(innerWidth, innerHeight);
-  snd.sfx = cfg.sfx; snd.music = cfg.music; voz.on = cfg.voice;
+  snd.sfx = cfg.sfx; snd.music = cfg.drums; voz.on = cfg.voice;
   if (data && data.save && data.save.v === 3) start(Sim.load(data.save)); else showMenu();
   $('load').remove();
   requestAnimationFrame(t => { last = t; loop(t); });
