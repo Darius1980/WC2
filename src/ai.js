@@ -1,5 +1,5 @@
 // Rival automático. Usa las mismas órdenes y paga lo mismo que el jugador.
-import { N, TPS, UNITS, BUILDINGS, RES } from './data.js';
+import { N, TPS, UNITS, BUILDINGS, RES, TOOLS } from './data.js';
 
 const LV = {
   facil:   { every: 50, workers: 9,  first: 330, wave: 5,  grow: 2, gap: 130, barracks: 1, towers: 0, ups: 0 },
@@ -81,6 +81,14 @@ function think(sim, own, p, L) {
     b.rally = b.rally || { x: fx + (N / 2 - fx) * 0.12, y: fy + (N / 2 - fy) * 0.12 };
   }
   for (const f of done('forge')) if (!f.q.length && p.atk + p.arm < L.ups && army.length > 6 && !save) sim.train(f, p.atk <= p.arm ? 'atk' : 'arm');
+  // Con lo que sobra mejora herramientas y edificios
+  const spare = c => !save && RES.every(k => !c[k] || p[k] >= c[k] + 120);
+  if (L.ups > 1 && workers.length >= 10 && army.length > 5) {
+    const dep = done('depot').find(b => !b.q.length), k = TOOLS.slice().sort((a, b) => p[a] - p[b])[0];
+    if (dep && p[k] < L.ups / 2 && spare(sim.upCost(own, k))) sim.train(dep, k);
+    const b = [...done('barracks'), ...done('house')].find(e => (e.lv || 0) < (L.ups > 2 ? 2 : 1) && !e.q.includes('lv') && e.q.length < 2);
+    if (b && spare(sim.lvCost(b))) sim.train(b, 'lv');
+  }
 
   // --- guerra ---
   const foe = s.ents.find(e => e.k === 'u' && e.own !== own && bs.some(b => sim.gap(e.x, e.y, b) < 7));

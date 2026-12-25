@@ -79,7 +79,7 @@ h1{font-size:clamp(42px,12vw,76px);line-height:1;margin:0;color:#fff3dc;text-sha
 .act.off{opacity:.5}.act.on{background:var(--me);color:#0b1d20}
 .act i{position:absolute;top:3px;right:4px;background:#0c1a20;border-radius:8px;padding:2px 6px;font:800 13px/1 "Alegreya Sans",sans-serif}
 .act .bar{position:absolute;left:0;bottom:0;height:5px;background:var(--amber)}
-.act.q{background:#0c1a20}
+.act.q{background:#0c1a20;width:66px}
 #placing{position:absolute;left:0;right:0;bottom:0;background:var(--pan);padding:10px 12px 14px;border-top:3px solid var(--me);display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}
 #placing p{grid-column:1/-1;margin:0;text-align:center;font-weight:700}#placing .big{margin-top:6px}#placing .big:disabled{opacity:.45}
 #modal{position:fixed;inset:0;background:#0c1a20b8;display:grid;place-items:center;padding:16px;overflow:auto;touch-action:pan-y;z-index:5}

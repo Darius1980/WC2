@@ -1,9 +1,10 @@
 // Simulación pura: no sabe nada de gráficos, así que se puede probar en Node.
 // Todo lo que vive en `this.s` es JSON simple y sirve tal cual como partida guardada.
-import { N, DT, TPS, POP_MAX, UNITS, BUILDINGS, UPGRADES, RES } from './data.js';
+import { N, DT, TPS, POP_MAX, UNITS, BUILDINGS, UPGRADES, TOOLS, LEVELUP, LEVEL_MAX, LEVEL_HP, RES } from './data.js';
 import { makeMap, idx, GRASS, SAND, WATER, ROCK } from './map.js';
 import { findPath, clearLine } from './path.js';
 
+export const QUEUE = 5;                                     // trabajos pendientes por personaje, además del que está haciendo
 const DIG = { amber: 2.4, wood: 4 };  // segundos de faena por carga (múltiplos de 0,8: un golpe cada vez)
 const ELBOW = 0.74;           // hueco que guarda cada obrero con los demás mientras trabaja
 const REACH = 1.1;            // distancia a la que un obrero alcanza lo que trabaja
@@ -32,7 +33,7 @@ export class Sim {
       vis: new Array(N * N).fill(0),
       players: players.map(p => ({
         f: p.f, ai: p.ai || null, amber: 300, wood: 220, food: 60, steel: 0, cap: 0, pop: 0,
-        atk: 0, arm: 0, mem: {}, stats: { kills: 0, lost: 0, amber: 0, wood: 0, food: 0, steel: 0, trained: 0 },
+        atk: 0, arm: 0, ...Object.fromEntries(TOOLS.map(k => [k, 0])), mem: {}, stats: { kills: 0, lost: 0, amber: 0, wood: 0, food: 0, steel: 0, trained: 0 },
       })),
     });
     for (const [x, y, n] of m.veins) sim.add({ k: 'v', x: x + 1, y: y + 1, tx: x, ty: y, size: 2, amt: n, max: n });
@@ -230,6 +231,51 @@ export class Sim {
   }
   build(units, b) { for (const u of units) if (u.type === 'worker') this.order(u, { t: 'build', id: b.id }); }
 
+  // ---------- cola de trabajos ----------
+  // Da una orden del jugador (fn llama a move, build, smart…). Cada unidad la cumple ya o la deja pendiente:
+  // pendiente si se pide (add) y está ocupada, o si es una obra y ya está con otra. Una orden directa vacía su cola.
+  // Devuelve { r: lo que devuelva fn, n: cuántas la dejan pendiente, now: cuántas la cumplen ya, full: cuántas no pueden más }.
+  give(units, fn, add) {
+    const was = units.map(u => ({ o: u.o, path: u.path, fails: u.fails, x: u.x, y: u.y })), out = { n: 0, now: 0, full: 0 };
+    out.r = fn();
+    units.forEach((u, i) => {
+      const w = was[i], o = u.o, todo = u.todo || [];
+      if (o === w.o) return;
+      if (!(add ? w.o.t !== 'idle' : o.t === 'build' && ((w.o.t === 'build' && !w.o.self) || todo.length))) { u.todo = []; out.now++; return; }
+      u.o = w.o; u.fails = w.fails; u.path = u.x === w.x && u.y === w.y ? w.path : null;
+      const same = q => q.t === o.t && (o.t === 'build' || o.t === 'attack') && q.id === o.id;
+      if (same(w.o) || todo.some(same)) return;
+      if (todo.length >= QUEUE) { out.full++; return; }
+      delete o.back;
+      u.todo = [...todo, o]; out.n++;
+    });
+    return out;
+  }
+  // Empieza el siguiente trabajo pendiente que aún tenga sentido. Devuelve false si no queda ninguno.
+  next(u) {
+    while (u.todo && u.todo.length) {
+      const o = u.todo.shift(), e = o.id ? this.get(o.id) : null;
+      if (o.t === 'build' && (!e || (e.prog >= 1 && e.hp >= e.max))) continue;
+      if (o.t === 'attack' && !e) continue;
+      if (o.t === 'gather' && u.carry && u.carry.r === o.res && u.carry.n >= LOAD) o.ph = 'ret';
+      this.order(u, o);
+      return true;
+    }
+    return false;
+  }
+  // Quita un trabajo pendiente. Si era una obra sin empezar y nadie más va a hacerla, la retira y devuelve lo pagado.
+  drop(u, i) {
+    const [o] = u.todo.splice(i, 1), b = o && o.t === 'build' && this.get(o.id);
+    if (!b || b.prog > 0 || this.s.ents.some(e => e.k === 'u' && [e.o, ...(e.todo || [])].some(q => q.t === 'build' && q.id === b.id))) return;
+    this.pay(b.own, BUILDINGS[b.type], 1); this.remove(b);
+  }
+  spot(o) {                                                // punto del mapa al que lleva una orden
+    if (o.x !== undefined) return [o.x, o.y];
+    if (o.tile !== undefined && o.tile !== null) return [o.tile % N + 0.5, ((o.tile / N) | 0) + 0.5];
+    const e = this.get(o.id);
+    return e ? [e.x, e.y + (e.size || 0) / 2] : null;
+  }
+
   // ---------- reparaciones ----------
   damaged(own, x, y, r = 99) { return this.s.ents.filter(e => e.k === 'b' && e.own === own && e.prog >= 1 && e.hp < e.max && this.gap(x, y, e) < r).sort((a, b) => this.gap(x, y, a) - this.gap(x, y, b)); }
   // Al terminar siguen con lo dañado que quede cerca y después vuelven a lo que hacían.
@@ -272,28 +318,32 @@ export class Sim {
     this.emit('place', b);
     return b;
   }
-  upCost(own, up) { const l = this.s.players[own][up] + 1; return { amber: UPGRADES[up].amber * l, steel: UPGRADES[up].steel * l }; }
+  upCost(own, up) { const l = (this.s.players[own][up] || 0) + 1, U = UPGRADES[up]; return Object.fromEntries(RES.filter(k => U[k]).map(k => [k, U[k] * l])); }
+  // Mejorar el edificio. El paso al último nivel pide además acero.
+  lvCost(b) { const L = LEVELUP[b.type], n = (b.lv || 0) + 1; return { amber: L.amber * n, wood: L.wood * n, ...(n > 1 ? { steel: 30 } : {}) }; }
+  lvGain(b, k) { return (LEVELUP[b.type][k] || 0) * (b.lv || 0); }
+  tool(own, k) { return this.s.players[own][k] || 0; }     // nivel de una herramienta
+  costOf(b, t) { return t === 'lv' ? this.lvCost(b) : UPGRADES[t] ? this.upCost(b.own, t) : UNITS[t]; }
+  timeOf(b, t) { return t === 'lv' ? LEVELUP[b.type].time * ((b.lv || 0) + 1) : (UPGRADES[t] || UNITS[t]).time; }
   train(b, type) {
     if (b.prog < 1 || b.q.length >= 5) return 'full';
-    if (UPGRADES[type]) {
+    if (type === 'lv') {
       if (!this.allowed(b.own, type)) return 'needs';
-      const p = this.s.players[b.own];
-      if (p[type] >= UPGRADES[type].max || b.q.includes(type)) return 'max';
-      const c = this.upCost(b.own, type);
-      if (!this.affords(b.own, c)) return 'cost';
-      this.pay(b.own, c);
-    } else {
-      if (!this.unlocked(b.own, type)) return 'needs';
-      if (!this.affords(b.own, UNITS[type])) return 'cost';
-      this.pay(b.own, UNITS[type]);
-    }
+      if ((b.lv || 0) >= LEVEL_MAX || b.q.includes(type)) return 'max';
+    } else if (UPGRADES[type]) {
+      if (!this.allowed(b.own, type)) return 'needs';
+      if (this.tool(b.own, type) >= UPGRADES[type].max || this.s.ents.some(e => e.k === 'b' && e.own === b.own && e.q.includes(type))) return 'max';
+    } else if (!this.unlocked(b.own, type)) return 'needs';
+    const c = this.costOf(b, type);
+    if (!this.affords(b.own, c)) return 'cost';
+    this.pay(b.own, c);
     b.q.push(type);
     return null;
   }
   unqueue(b, i) {
     const t = b.q[i];
     if (!t) return;
-    this.pay(b.own, UPGRADES[t] ? this.upCost(b.own, t) : UNITS[t], 1);
+    this.pay(b.own, this.costOf(b, t), 1);
     b.q.splice(i, 1);
     if (!i) b.qt = 0;
   }
@@ -368,7 +418,7 @@ export class Sim {
     const d = BUILDINGS[b.type], p = this.s.players[b.own];
     if (b.prog < 1) return;
     if (d.gives && !b.off) {
-      b.mk = (b.mk || 0) + DT;
+      b.mk = (b.mk || 0) + DT * (1 + this.lvGain(b, 'rate'));
       if (b.mk >= d.every) {
         // la fundición no toca los últimos 80 de oro y madera, para no dejarte sin nada
         const ok = !d.uses || RES.every(k => !d.uses[k] || p[k] >= d.uses[k] + 80) && p.steel < d.stock;
@@ -381,18 +431,21 @@ export class Sim {
       }
     }
     if (b.q.length) {
-      const t = b.q[0], up = UPGRADES[t], time = up ? up.time : UNITS[t].time;
-      b.qt = Math.min(time, b.qt + DT);
+      const t = b.q[0], lv = t === 'lv', up = UPGRADES[t], time = this.timeOf(b, t);
+      b.qt = Math.min(time, b.qt + DT * (lv || up ? 1 : 1 + this.lvGain(b, 'train')));
       if (b.qt >= time) {
-        if (up) { p[t]++; b.q.shift(); b.qt = 0; this.emit('upgrade', b, { up: t }); }
+        if (lv) {
+          const more = d.hp * LEVEL_HP;
+          b.lv = (b.lv || 0) + 1; b.max += more; b.hp += more; b.q.shift(); b.qt = 0; this.emit('upgrade', b, { up: t, lv: b.lv });
+        } else if (up) { p[t] = (p[t] || 0) + 1; b.q.shift(); b.qt = 0; this.emit('upgrade', b, { up: t }); }
         else if (p.pop + UNITS[t].pop <= p.cap) { b.q.shift(); b.qt = 0; this.spawn(b, t); }
       }
     }
     if (d.dmg) {
       b.cd -= DT;
       if (b.cd <= 0) {
-        const e = this.enemyNear(b.own, b.x, b.y, d.range + 1);
-        if (e && (e.k === 'u' || e.type === 'tower')) { b.cd = d.cd; this.shoot(b, e, d.dmg + p.atk * 2, 'ranged', 2); } else b.cd = 0.3;
+        const e = this.enemyNear(b.own, b.x, b.y, d.range + 1 + this.lvGain(b, 'range'));
+        if (e && (e.k === 'u' || e.type === 'tower')) { b.cd = d.cd; this.shoot(b, e, d.dmg + this.lvGain(b, 'dmg') + p.atk * 2, 'ranged', 2); } else b.cd = 0.3;
       }
     }
   }
@@ -421,8 +474,9 @@ export class Sim {
     const scan = (s.tick + u.id) % 8 === 0;
     switch (o.t) {
       case 'idle':
+        if (this.next(u)) break;
         // un obrero ocioso del jugador repara lo que tenga cerca cuando ya no le están pegando
-        if (scan && u.type === 'worker' && !p.ai) { const b = this.damaged(u.own, u.x, u.y, 9).find(e => s.tick - e.hitT > 5 * TPS); if (b) this.repair([u], b); }
+        if (scan && u.type === 'worker' && !p.ai) { const b = this.damaged(u.own, u.x, u.y, 9).find(e => s.tick - e.hitT > 5 * TPS); if (b) { this.repair([u], b); u.o.self = true; } }
         if (scan && u.type !== 'worker') {
           const e = this.enemyNear(u.own, u.x, u.y, d.sight);
           if (e) this.order(u, { t: 'attack', id: e.id, auto: { t: 'move', x: u.x, y: u.y }, ox: u.x, oy: u.y });
@@ -434,7 +488,7 @@ export class Sim {
           const e = this.enemyNear(u.own, u.x, u.y, d.sight);
           if (e) { this.order(u, { t: 'attack', id: e.id, auto: { ...o }, ox: u.x, oy: u.y }); break; }
         }
-        if (this.travel(u, { x0: Math.floor(o.x), y0: Math.floor(o.y), x1: Math.floor(o.x) + 1, y1: Math.floor(o.y) + 1, r: 0 }, [o.x, o.y])) { this.order(u, { t: 'idle' }); if (o.seek) this.jobs([u], u.x, u.y, 4.5); }   // al llegar mira si hay faena
+        if (this.travel(u, { x0: Math.floor(o.x), y0: Math.floor(o.y), x1: Math.floor(o.x) + 1, y1: Math.floor(o.y) + 1, r: 0 }, [o.x, o.y])) { this.order(u, { t: 'idle' }); if (!this.next(u) && o.seek) this.jobs([u], u.x, u.y, 4.5); }   // al llegar mira si hay faena
         break;
       }
       case 'attack': this.doAttack(u, d, p, scan); break;
@@ -587,13 +641,14 @@ export class Sim {
     const o = u.o, s = this.s, p = s.players[u.own];
     if (o.ph === 'ret') {
       const b = this.get(o.drop) || this.nearDrop(u);
-      if (!b) return;
+      if (!b) { this.next(u); return; }
       o.drop = b.id;
       if (this.gap(u.x, u.y, b) < REACH) {
-        const n = u.carry.n + (u.carry.r === 'wood' ? Math.round(u.carry.n * (BUILDINGS[b.type].bonus || 0)) : 0);
+        const n = u.carry.n + (u.carry.r === 'wood' ? Math.round(u.carry.n * ((BUILDINGS[b.type].bonus || 0) + this.lvGain(b, 'bonus'))) : 0);
         p[u.carry.r] += n; p.stats[u.carry.r] += n;
         this.emit('drop', u, { r: u.carry.r });
         u.carry = null; o.ph = 'go'; o.sk = null; o.full = false; o.drop = null; u.path = null; u.fails = 0;
+        this.next(u);                                      // con trabajos pendientes, un viaje y al siguiente
       } else if (this.travel(u, { x0: b.tx, y0: b.ty, x1: b.tx + b.size, y1: b.ty + b.size, r: 1 })) { u.path = null; o.drop = null; }
       return;
     }
@@ -613,9 +668,10 @@ export class Sim {
       u.a = Math.atan2(t.tx + t.size / 2 - u.x, t.ty + t.size / 2 - u.y);
       o.w = (o.w || 0) + DT; u.work = o.res;
       if (Math.floor(o.w / 0.8) !== Math.floor((o.w - DT) / 0.8)) { u.atkT = s.tick; this.emit('work', u, { r: o.res, tx: t.tx + t.size / 2, ty: t.ty + t.size / 2 }); }
-      if (o.w >= DIG[o.res]) {
+      const kind = o.res === 'wood' ? 'axe' : 'pick', tl = this.tool(u.own, kind);
+      if (o.w >= DIG[o.res] / (1 + tl * UPGRADES[kind].per)) {
         o.w = 0;
-        let n = LOAD;
+        let n = LOAD + tl;
         if (o.res === 'wood') {
           n = Math.min(n, s.wood[o.tile]); s.wood[o.tile] -= n;
           if (!s.wood[o.tile]) this.events.push({ type: 'tree', tile: o.tile });
@@ -657,7 +713,7 @@ export class Sim {
       u.a = Math.atan2(b.x - u.x, b.y - u.y);
       u.work = 'build';
       if ((this.s.tick + u.id) % 14 === 0) { u.atkT = this.s.tick; this.emit('work', u, { r: 'build', tx: b.x, ty: b.y }); }
-      const f = DT / BUILDINGS[b.type].time;
+      const f = DT / BUILDINGS[b.type].time * (1 + this.tool(u.own, 'hammer') * UPGRADES.hammer.per);
       if (b.prog < 1) {
         b.prog += f; b.hp = Math.min(b.max, b.hp + b.max * 0.9 * f);
         if (b.prog >= 1) { b.prog = 1; this.recount(); this.emit('built', b); this.afterBuild(u, b); }
@@ -670,6 +726,7 @@ export class Sim {
     }
   }
   afterBuild(u, b) {
+    if (this.next(u)) return;
     if (u.o.rep) {
       const more = this.damaged(u.own, u.x, u.y, 12)[0], back = u.o.back;
       if (more) return this.repair([u], more);

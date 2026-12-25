@@ -46,3 +46,9 @@ No hay compilación ni dependencias que instalar. [three.js](https://threejs.org
     npm test                                   # 2 partidas completas por mapa, máquina contra máquina
     node test/partidas.mjs 10 normal normal riscos   # equilibrio entre bandos
     node test/niveles.mjs 4                        # ¿se pueden ganar todos los niveles?
+
+## Cola de trabajos y mejoras
+
+- Cada personaje guarda hasta 5 trabajos pendientes (`give`, `next` y `drop` en `src/sim.js`). Las obras se encolan solas; lo demás, con «Encolar» o la tecla Mayús.
+- Edificios de tres niveles (`LEVELUP`) y herramientas de los obreros (`UPGRADES`), ajustables en `src/data.js`.
+- `node test/cola.mjs` comprueba ambas cosas.

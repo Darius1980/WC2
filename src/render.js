@@ -70,7 +70,7 @@ export class Renderer {
     }
     this.scaf = this.inst(this.geo.p.scaffold, 30);
     this.logs = this.inst(this.geo.p.log, 70); this.gems = this.inst(this.geo.p.gem, 70);
-    this.beads = this.inst(this.geo.p.bead, 120); this.flags = this.inst(this.geo.p.flag, 8);
+    this.beads = this.inst(this.geo.p.bead, 120); this.flags = this.inst(this.geo.p.flag, 240);
     // aros de selección y barras de vida
     const flat = (color, op = 1) => new T.MeshBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false, toneMapped: false });
     const ring = new T.RingGeometry(0.86, 1, 28).rotateX(-Math.PI / 2);
@@ -319,9 +319,11 @@ export class Renderer {
         if (fogged && e.own && !e.seen) continue;
         const h = this.height(e.x, e.y), g = e.prog < 1 ? 0.15 + e.prog * 0.85 : 1, pop = e.t1 ? Math.min(1, (time - e.t1) / 0.35) : 1;
         const bounce = pop < 1 ? 1 + Math.sin(pop * Math.PI) * 0.08 : 1;
-        trs(M, e.x, h, e.y, 0, bounce, g * bounce); COL.set('#fff');
+        const lv = e.lv || 0;
+        trs(M, e.x, h, e.y, 0, bounce * (1 + lv * 0.04), g * bounce * (1 + lv * 0.09)); COL.set('#fff');
         const m = this.blds[f][e.type]; put(m, M); if (tick - e.hitT < 2) m.setColorAt(m.count - 1, COL.setRGB(1.7, 1.6, 1.5));
         if (e.prog < 1) { trs(M, e.x, h, e.y, 0, e.size * 0.95, 0.7 + e.size * 0.28); put(this.scaf, M); }
+        for (let i = 0; i < lv; i++) { trs(M2, e.x + (i ? 0.5 : -0.5) * e.size * 0.98, h, e.y + e.size * 0.5, 0, 1.3 + e.size * 0.16); put(this.flags, M2, FACTIONS[f].color); }      // un estandarte por mejora
         const lost = 1 - e.hp / e.max;
         if (e.prog >= 1 && (!fogged || sim.visible(e))) {
           const smoke = e.type === 'forge' && !e.off ? 3 : f === 'orcos' && (e.type === 'hq' || e.type === 'tower') ? 0.8 : 0;
@@ -336,6 +338,7 @@ export class Renderer {
         continue;
       }
       // unidad
+      if (on && !e.own && e.todo) for (const o of e.todo) { const q = sim.spot(o); if (q) { trs(M, q[0], this.height(q[0], q[1]), q[1], 0, 1); put(this.flags, M); } }   // banderas en lo que tiene pendiente
       if (fogged && e.own && s.vis[idx(Math.floor(e.x), Math.floor(e.y))] !== 2) continue;
       const x = e.px + (e.x - e.px) * alpha, y = e.py + (e.y - e.py) * alpha, h = Math.max(-0.28, this.height(x, y));
       if (e.va === undefined) { e.va = e.a; e.ph = e.id; e.gm = 0; }

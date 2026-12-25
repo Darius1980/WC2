@@ -40,8 +40,26 @@ export const BUILDINGS = {
 export const BUILD_ORDER = ['house', 'depot', 'barracks', 'forge', 'tower', 'hq'];
 
 export const UPGRADES = {
-  atk: { max: 3, amber: 90, steel: 35, time: 25, per: 2 },
-  arm: { max: 3, amber: 90, steel: 35, time: 25, per: 1 },
+  atk: { max: 3, amber: 90, steel: 35, time: 25, per: 2, from: 'forge' },
+  arm: { max: 3, amber: 90, steel: 35, time: 25, per: 1, from: 'forge' },
+  // herramientas de los obreros: per es cuánto aceleran el trabajo por nivel
+  pick:   { max: 3, amber: 60, wood: 60, time: 20, per: 0.25, from: 'depot' },
+  axe:    { max: 3, amber: 60, wood: 60, time: 20, per: 0.25, from: 'depot' },
+  hammer: { max: 3, amber: 50, wood: 50, time: 16, per: 0.25, from: 'depot' },
+};
+export const TOOLS = ['pick', 'axe', 'hammer'];
+
+// Niveles de los edificios (lv 0, 1 y 2, que en pantalla son 1, 2 y 3). hp: vida de más por nivel.
+//   rate: producen más rápido · train: entrenan más rápido · bonus: madera de más · dmg y range: la torre
+export const LEVEL_MAX = 2;
+export const LEVEL_HP = 0.2;
+export const LEVELUP = {
+  hq:       { amber: 180, wood: 140, time: 30, train: 0.3 },
+  house:    { amber: 30, wood: 60, time: 14, rate: 0.4 },
+  depot:    { amber: 40, wood: 70, time: 14, bonus: 0.15 },
+  barracks: { amber: 80, wood: 100, time: 22, train: 0.3 },
+  forge:    { amber: 100, wood: 90, time: 22, rate: 0.4 },
+  tower:    { amber: 60, wood: 70, time: 16, dmg: 5, range: 0.7 },
 };
 
 export const NAMES = {
@@ -53,12 +71,15 @@ export const NAMES = {
     siege: ['Trabuquete', 'Derriba edificios desde lejos'],
     hq: ['Fortaleza', 'Corazón de la base. Forma aldeanos y guarda recursos'],
     house: ['Granja', 'Produce comida y da sitio a 8 tropas más'],
-    depot: ['Serrería', 'Punto de entrega. La madera que llega aquí rinde un 25 % más'],
+    depot: ['Serrería', 'Punto de entrega: la madera rinde más. Mejora las herramientas'],
     barracks: ['Cuartel', 'Entrena tropas de combate'],
     forge: ['Fundición', 'Convierte oro y madera en acero. Mejora a las tropas'],
     tower: ['Atalaya', 'Defiende disparando a quien se acerque'],
     atk: ['Filo templado', 'Más daño para todas las tropas'],
     arm: ['Cota doble', 'Más armadura para todas las tropas'],
+    pick: ['Picos de acero', 'Se saca oro más rápido y se carga más'],
+    axe: ['Hachas de leñador', 'Se tala más rápido y se carga más'],
+    hammer: ['Mazos de cantero', 'Se construye y se repara más rápido'],
   },
   orcos: {
     worker: ['Bracero', 'Tala, extrae oro y construye'],
@@ -68,11 +89,14 @@ export const NAMES = {
     siege: ['Tirahuesos', 'Derriba edificios desde lejos'],
     hq: ['Gran Tienda', 'Corazón de la base. Cría braceros y guarda recursos'],
     house: ['Corral', 'Produce comida y da sitio a 8 tropas más'],
-    depot: ['Tajo', 'Punto de entrega. La madera que llega aquí rinde un 25 % más'],
+    depot: ['Tajo', 'Punto de entrega: la madera rinde más. Mejora las herramientas'],
     barracks: ['Foso de Lucha', 'Entrena tropas de combate'],
     forge: ['Horno de Roca', 'Convierte oro y madera en acero. Mejora a las tropas'],
     tower: ['Vigía', 'Defiende disparando a quien se acerque'],
     atk: ['Brea espesa', 'Más daño para todas las tropas'],
     arm: ['Cuero y hueso', 'Más armadura para todas las tropas'],
+    pick: ['Picos de colmillo', 'Se saca oro más rápido y se carga más'],
+    axe: ['Hachas dentadas', 'Se tala más rápido y se carga más'],
+    hammer: ['Mazas de obra', 'Se construye y se repara más rápido'],
   },
 };
