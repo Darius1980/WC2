@@ -1,8 +1,9 @@
 // Rival automático. Usa las mismas órdenes y paga lo mismo que el jugador.
-import { N, TPS, UNITS, BUILDINGS } from './data.js';
+import { N, TPS, UNITS, BUILDINGS, RES } from './data.js';
 
 const LV = {
   facil:   { every: 50, workers: 9,  first: 330, wave: 5,  grow: 2, gap: 130, barracks: 1, towers: 0, ups: 0 },
+  medio:   { every: 40, workers: 12, first: 290, wave: 7,  grow: 2, gap: 100, barracks: 1, towers: 1, ups: 1 },
   normal:  { every: 30, workers: 15, first: 240, wave: 8,  grow: 3, gap: 80,  barracks: 2, towers: 1, ups: 2 },
   dificil: { every: 16, workers: 21, first: 180, wave: 10, grow: 4, gap: 45,  barracks: 3, towers: 2, ups: 6 },
 };
@@ -61,7 +62,7 @@ function think(sim, own, p, L) {
   };
   const fx = hq.x + (N / 2 - hq.x) * 0.22, fy = hq.y + (N / 2 - hq.y) * 0.22;     // hacia el frente
   const houses = of('house');
-  if (p.cap < 60 && p.cap - p.pop < 3 + bs.length / 3 && !houses.some(b => b.prog < 1)) want('house', hq.x, hq.y, 4.5, 14);
+  if ((p.cap < 60 && p.cap - p.pop < 3 + bs.length / 3 || of('barracks').length && houses.length < 3 || p.food < 15 && houses.length < 9) && !houses.some(b => b.prog < 1)) want('house', hq.x, hq.y, 4.5, 16);
   if (workers.length >= 6 && !of('barracks').length) want('barracks', fx, fy, 0, 12);
   if (workers.length >= 7 && !of('depot').length) { const k = sim.nearTree(hq.x, hq.y, 22); if (k !== null) want('depot', k % N, (k / N) | 0, 0, 6); }
   if (!vein || !vein.amt) { const v = sim.nearVein(hq.x, hq.y); if (v && !of('depot').some(d => sim.gap(d.x, d.y, v) < 6)) want('depot', v.x, v.y, 0, 7); }
@@ -71,11 +72,11 @@ function think(sim, own, p, L) {
   if (!done('hq').length && workers.length) want('hq', hq.x, hq.y, 0, 14);
 
   // --- tropas ---
-  const rich = c => !save || (p.amber - c.amber >= save.amber && p.wood - c.wood >= save.wood);
+  const rich = c => !save || RES.every(k => p[k] - (c[k] || 0) >= (save[k] || 0));
   const n = k => army.filter(u => u.type === k).length + of('barracks').reduce((a, b) => a + b.q.filter(q => q === k).length, 0);
   for (const b of done('barracks')) {
     if (b.q.length > 1) continue;
-    const pick = sim.has(own, 'forge') && n('siege') * 6 < army.length ? 'siege' : n('ranged') * 1.2 < n('melee') ? 'ranged' : 'melee';
+    const pick = sim.unlocked(own, 'siege') && n('siege') * 6 < army.length ? 'siege' : sim.unlocked(own, 'rider') && p.steel >= 25 && n('rider') * 3 < army.length ? 'rider' : n('ranged') * 1.2 < n('melee') ? 'ranged' : 'melee';
     if (rich(UNITS[pick])) sim.train(b, pick);
     b.rally = b.rally || { x: fx + (N / 2 - fx) * 0.12, y: fy + (N / 2 - fy) * 0.12 };
   }

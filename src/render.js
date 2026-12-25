@@ -322,7 +322,7 @@ export class Renderer {
         if (e.prog < 1) { trs(M, e.x, h, e.y, 0, e.size * 0.95, 0.7 + e.size * 0.28); put(this.scaf, M); }
         const lost = 1 - e.hp / e.max;
         if (e.prog >= 1 && (!fogged || sim.visible(e))) {
-          const smoke = f === 'cendra' && e.type !== 'depot' ? 0.6 : 0;
+          const smoke = e.type === 'forge' && !e.off ? 3 : f === 'orcos' && (e.type === 'hq' || e.type === 'tower') ? 0.8 : 0;
           if (Math.random() < dt * smoke) this.burst(e.x, e.y, BUILDINGS[e.type].size * 0.75, 1, ['#8b8078', '#a79c92'], 0.15, 0.13, 0.9, -0.2, 2.2);
           if (lost > 0.45 && Math.random() < dt * 14 * lost) this.burst(e.x + (Math.random() - 0.5) * e.size * 0.6, e.y + (Math.random() - 0.5) * e.size * 0.6, 0.8, 1, ['#ff9a2b', '#ffd15a', '#5a4a42'], 0.3, 0.14, 1.6, -0.6, 1);
         }
@@ -341,30 +341,30 @@ export class Renderer {
       e.gm += ((e.mv ? 1 : 0) - e.gm) * Math.min(1, dt * 12); e.ph += dt * (e.type === 'siege' ? 7 : 12) * (e.mv ? 1 : 0);
       const since = (tick - e.atkT) / TPS, hit = since < 0.4 ? Math.sin((since / 0.4) * Math.PI) : 0, wind = since >= 0 && since < 0.12 ? 1 : 0;
       const swing = Math.sin(e.ph) * 0.65 * e.gm, bob = Math.abs(Math.sin(e.ph)) * 0.06 * e.gm + Math.sin(time * 2.2 + e.id) * 0.012, sc = 1.18;
-      trs(M2, x + Math.sin(e.va) * hit * 0.1, h + bob * sc, y + Math.cos(e.va) * hit * 0.1, e.va, sc, sc * (1 + (e.type === 'siege' ? Math.sin(e.ph) * 0.04 * e.gm : 0)), hit * 0.14, swing * 0.1);
+      trs(M2, x + Math.sin(e.va) * hit * 0.1, h + bob * sc, y + Math.cos(e.va) * hit * 0.1, e.va, sc, sc * (1 + 0), e.type === 'siege' ? 0 : hit * 0.14, e.type === 'siege' ? 0 : swing * (e.type === 'rider' ? 0.05 : 0.1));
       const flash = tick - e.hitT < 2;
       for (const p of this.units[f][e.type]) {
-        const r = p.role === 'legL' ? swing : p.role === 'legR' ? -swing : p.role === 'arm' ? (e.type === 'siege' ? -hit * 0.7 : e.type === 'ranged' ? 0 : hit * 1.5 - wind * 0.4 - 0.1) : 0;
-        trs(M3, p.at[0], p.at[1] + (p.role[0] === 'l' ? -bob : 0), p.at[2], 0, p.role === 'arm' && e.type === 'ranged' ? 1 + hit * 0.6 : 1, undefined, r); M.multiplyMatrices(M2, M3);
+        const r = p.role === 'legL' ? swing : p.role === 'wheel' ? (e.ph * 0.9) % 6.2832 : p.role === 'legR' ? -swing : p.role === 'arm' ? (e.type === 'siege' ? hit * 1.7 : e.type === 'rider' ? hit * 0.35 - 0.05 : e.type === 'ranged' ? 0 : hit * 1.5 - wind * 0.4 - 0.1) : 0;
+        trs(M3, p.at[0], p.at[1] + (p.role[0] === 'l' ? -bob : 0), p.at[2], 0, p.role === 'arm' && e.type === 'ranged' ? 1 + hit * 0.18 : 1, undefined, r); M.multiplyMatrices(M2, M3);
         put(p.mesh, M);
         if (flash) p.mesh.setColorAt(p.mesh.count - 1, COL.setRGB(2.4, 2.1, 2));
         else if (e.burn > 0) p.mesh.setColorAt(p.mesh.count - 1, COL.setRGB(1.25, 0.85, 0.7));
       }
-      if (e.carry) { trs(M3, 0, 1.02, -0.05, 0, 1); M.multiplyMatrices(M2, M3); put(e.carry.r === 'wood' ? this.logs : this.gems, M); }
+      if (e.carry) { trs(M3, 0, 0.72, -0.3, 0, 0.9); M.multiplyMatrices(M2, M3); put(e.carry.r === 'wood' ? this.logs : this.gems, M); }
       if (e.burn > 0 && Math.random() < dt * 6) this.burst(x, y, h + 0.6, 1, ['#ff9a2b', '#ffd15a'], 0.3, 0.06, 1.2, -0.5, 0.5);
       const R = UNITS[e.type].r;
       if (on) { trs(M, x, h + 0.07, y, 0, R * 1.5 + 0.08); put(this.rings, M, e.own ? '#ff5a4a' : '#ffffff'); }
       else if (e.own) { trs(M, x, h + 0.06, y, 0, R * 1.35); put(this.rings, M, '#e2453a'); }
       const q = e.hp / e.max;
-      if (on || q < 0.999) bar(x, h + (e.type === 'siege' ? 1.95 : 1.5), y, e.type === 'siege' ? 1.1 : 0.75, q, hpCol(e, q));
+      if (on || q < 0.999) bar(x, h + (e.type === 'siege' ? 2 : e.type === 'rider' ? 2.35 : 1.6), y, e.type === 'siege' || e.type === 'rider' ? 1.1 : 0.75, q, hpCol(e, q));
     }
 
     for (const q of s.proj) {
       if (fogged && s.vis[idx(Math.max(0, Math.min(N - 1, q.x | 0)), Math.max(0, Math.min(N - 1, q.y | 0)))] !== 2) continue;
       const D = Math.hypot(q.tx - q.sx, q.ty - q.sy) || 1, k = Math.min(1, Math.hypot(q.x - q.sx, q.y - q.sy) / D), big = q.kind === 'siege';
       const h = q.h * (1 - k) + 0.4 * k + (big ? Math.sin(k * Math.PI) * D * 0.35 + 0.4 * (1 - k) : Math.sin(k * Math.PI) * 0.35);
-      trs(M, q.x, h, q.y, 0, big ? 2 : 1.05); put(this.beads, M, q.f === 'nacar' ? '#a8fff4' : '#ff9a2b');
-      if (q.f === 'cendra' && Math.random() < dt * 30) this.burst(q.x, q.y, h, 1, ['#ff9a2b', '#ffd15a'], 0.2, big ? 0.1 : 0.05, 0.3, 0, 0.35);
+      trs(M, q.x, h, q.y, 0, big ? 2 : 1.05); put(this.beads, M, q.f === 'humanos' ? '#efe3c4' : '#ff9a2b');
+      if (q.f === 'orcos' && Math.random() < dt * 30) this.burst(q.x, q.y, h, 1, ['#ff9a2b', '#ffd15a'], 0.2, big ? 0.1 : 0.05, 0.3, 0, 0.35);
     }
     this.pings = this.pings.filter(p => (p.t += dt) < 0.6);
     for (const p of this.pings) for (const k of [0, 0.22]) { const r = 0.95 - p.t * 1.4 - k; if (r > 0.05) { trs(M, p.x, this.height(p.x, p.y) + 0.09, p.y, 0, r); put(this.rings, M, p.color); } }
@@ -400,7 +400,7 @@ export class Renderer {
       for (const t of Object.keys(UNITS)) shot(`${f}.${t}`, this.geo.u[f][t].map(p => [p.geo, p.at]));
       for (const t of Object.keys(BUILDINGS)) shot(`${f}.${t}`, [[this.geo.b[f][t], [0, 0, 0]]]);
     }
-    shot('wood', [[this.geo.p.log, [0, 0, 0]]], 0.5); shot('amber', [[this.geo.p.gem, [0, 0, 0]]]); shot('vein', [[this.geo.p.vein, [0, 0, 0]]]);
+    shot('wood', [[this.geo.p.log, [0, 0, 0]]], 0.5); shot('amber', [[this.geo.p.gem, [0, 0, 0]]]); shot('food', [[this.geo.p.food, [0, 0, 0]]]); shot('steel', [[this.geo.p.ingot, [0, 0, 0]]]); shot('vein', [[this.geo.p.vein, [0, 0, 0]]]);
     this.u.uFogOn.value = fogOn;
     return out;
   }

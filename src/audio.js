@@ -56,7 +56,7 @@ export class Sound {
     if (!this.ctx || !this.music || this.ctx.state !== 'running') return;
     if (this.next < this.ctx.currentTime - 1) this.next = this.ctx.currentTime;
     while (this.next < this.ctx.currentTime + 0.25) {
-      const at = this.next - this.ctx.currentTime, b = this.beat++, bus = this.mus, sea = f !== 'cendra';
+      const at = this.next - this.ctx.currentTime, b = this.beat++, bus = this.mus, sea = f !== 'orcos';
       const scale = sea ? [0, 2, 3, 7, 9] : [0, 1, 5, 7, 8], root = sea ? 146.8 : 110;
       const hz = d => root * 2 ** ((scale[((d % 5) + 5) % 5] + 12 * Math.floor(d / 5)) / 12);
       if (b % 16 === 0) { this.chord = [0, 3, 1, 2][(b / 16) % 4]; for (const k of [0, 2]) this.tone(hz(this.chord + k) / 2, 4.6, { v: 0.16, type: 'triangle', at, bus }); }

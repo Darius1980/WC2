@@ -1,6 +1,6 @@
 // Simulación pura: no sabe nada de gráficos, así que se puede probar en Node.
 // Todo lo que vive en `this.s` es JSON simple y sirve tal cual como partida guardada.
-import { N, DT, TPS, POP_MAX, UNITS, BUILDINGS, UPGRADES } from './data.js';
+import { N, DT, TPS, POP_MAX, UNITS, BUILDINGS, UPGRADES, RES } from './data.js';
 import { makeMap, idx, GRASS, SAND, WATER, ROCK, START } from './map.js';
 import { findPath, clearLine } from './path.js';
 
@@ -22,27 +22,66 @@ export class Sim {
     };
   }
 
-  static create({ map = 'vado', seed = 1, players }) {
+  static create({ map = 'vado', seed = 1, players, level = null }) {
     const m = makeMap(map, seed);
     const sim = new Sim({
-      v: 1, map, seed: m.seed, tick: 0, nid: 1, over: null,
+      v: 3, map, seed: m.seed, level: level && { goals: level.goals, allow: level.allow || null, waves: level.waves || [], camp: level.camp || null }, tick: 0, nid: 1, over: null,
       terr: m.terr, wood: m.wood, ents: [], proj: [],
       vis: new Array(N * N).fill(0),
       players: players.map(p => ({
-        f: p.f, ai: p.ai || null, amber: 300, wood: 220, cap: 0, pop: 0,
-        atk: 0, arm: 0, mem: {}, stats: { kills: 0, lost: 0, amber: 0, wood: 0, trained: 0 },
+        f: p.f, ai: p.ai || null, amber: 300, wood: 220, food: 60, steel: 0, cap: 0, pop: 0,
+        atk: 0, arm: 0, mem: {}, stats: { kills: 0, lost: 0, amber: 0, wood: 0, food: 0, steel: 0, trained: 0 },
       })),
     });
     for (const [x, y, n] of m.veins) sim.add({ k: 'v', x: x + 1, y: y + 1, tx: x, ty: y, size: 2, amt: n, max: n });
     players.forEach((p, o) => {
       const [cx, cy] = START[o];
+      if (o && level && !level.foe) return;                // niveles sin base rival
       sim.addBuilding(o, 'hq', cx - (o ? 1 : 2), cy - (o ? 1 : 2), true);
       for (let i = 0; i < 4; i++) sim.addUnit(o, 'worker', cx + (o ? 0.5 : -0.5) + (o ? -1 : 1) * (i % 2) * 1.1, cy + (o ? -1 : 1) * (4 + (i >> 1)) + 0.5);
     });
+    if (level) {
+      Object.assign(sim.s.players[0], level.start);
+      if (level.rich) for (const k of RES) sim.s.players[1][k] += level.rich;
+      const [cx, cy] = START[1];
+      if (level.camp) {
+        if (!level.foe) for (const [t, x, y] of [['house', -1, 1], ['depot', 3, -1], ['barracks', -5, -2]]) if (sim.freeRect(cx + x, cy + y, BUILDINGS[t].size)) sim.addBuilding(1, t, cx + x, cy + y, true);
+        sim.troop(1, level.camp, cx - 4, cy + 5);
+      }
+    }
     sim.recount();
     sim.updateVis();
     return sim;
   }
+
+  freeRect(x, y, s) { for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) if (this.blocked(x + i, y + j)) return false; return true; }
+  troop(own, units, x, y) {
+    const list = Object.entries(units).flatMap(([t, n]) => Array(n).fill(t)), at = this.spread(x, y, list.length);
+    return list.map((t, i) => this.addUnit(own, t, at[i][0], at[i][1]));
+  }
+
+  // ---------- objetivos del nivel ----------
+  goal(g) {                                                // [llevas, total]
+    const n = g.t === 'gather' ? this.s.players[0].stats[g.res]
+      : g.t === 'units' ? this.mine(0, e => e.k === 'u' && e.type === g.type).length
+        : g.t === 'built' ? this.mine(0, e => e.k === 'b' && e.type === g.type && e.prog >= 1).length
+          : g.t === 'last' ? Math.floor(this.s.tick / TPS) : 0;
+    if (g.t === 'raze') { const left = this.mine(1, e => e.k === 'b').length; return [left ? 0 : 1, 1, left]; }
+    return [Math.min(n, g.n), g.n];
+  }
+  stepLevel() {
+    const s = this.s, L = s.level, t = s.tick / TPS;
+    while (L.waves.length && t >= L.waves[0][0]) {
+      const us = this.troop(1, L.waves.shift()[1], START[1][0], START[1][1]), h = this.mine(0, e => e.k === 'b')[0];
+      if (h) this.move(us, h.x + 3, h.y - 3, true);
+      this.events.push({ type: 'wave' });
+    }
+    // las oleadas que se queden paradas siguen buscando tu base
+    if (s.tick % 100 === 0 && !s.players[1].ai && !L.camp) { const h = this.mine(0, e => e.k === 'b')[0], u = this.mine(1, e => e.k === 'u' && e.o.t === 'idle'); if (h && u.length) this.move(u, h.x, h.y, true); }
+    if (!s.ents.some(e => e.own === 0 && e.k === 'b')) this.end(1);
+    else if (L.goals.every(g => { const [a, b] = this.goal(g); return a >= b; })) this.end(0);
+  }
+  end(win) { this.s.over = win; this.events.push({ type: 'over', win }); }
 
   save() { return JSON.stringify(this.s); }
   static load(json) { return new Sim(typeof json === 'string' ? JSON.parse(json) : json); }
@@ -57,7 +96,7 @@ export class Sim {
 
   addUnit(own, type, x, y) {
     const p = this.s.players[own];
-    const hp = UNITS[type].hp + (type === 'melee' && p.f === 'cendra' ? 5 : 0);
+    const hp = UNITS[type].hp + (type === 'melee' && p.f === 'orcos' ? 5 : 0);
     return this.add({ k: 'u', type, own, x, y, px: x, py: y, a: own ? 0.8 : -2.3, hp, max: hp, cd: 0, o: { t: 'idle' }, carry: null, hitT: -999, atkT: -999, burn: 0 });
   }
   addBuilding(own, type, tx, ty, done) {
@@ -109,8 +148,8 @@ export class Sim {
 
   // ---------- órdenes del jugador (y de la IA) ----------
   has(own, type) { return this.s.ents.some(e => e.k === 'b' && e.own === own && e.type === type && e.prog >= 1); }
-  affords(own, c) { const p = this.s.players[own]; return p.amber >= c.amber && p.wood >= c.wood; }
-  pay(own, c, sign = -1) { const p = this.s.players[own]; p.amber += sign * c.amber; p.wood += sign * c.wood; }
+  affords(own, c) { const p = this.s.players[own]; return RES.every(k => p[k] >= (c[k] || 0)); }
+  pay(own, c, sign = -1) { const p = this.s.players[own]; for (const k of RES) p[k] += sign * (c[k] || 0); }
 
   move(units, x, y, attack) {
     const spots = this.spread(x, y, units.length);
@@ -160,7 +199,9 @@ export class Sim {
     for (const v of this.s.ents) if (v.k === 'v' && v.tx < tx + s + 1 && v.tx + 3 > tx && v.ty < ty + s + 1 && v.ty + 3 > ty) return false;
     return true;
   }
+  allowed(own, type) { const a = own === 0 && this.s.level && this.s.level.allow; return !a || a.includes(type); }
   unlocked(own, type) {
+    if (!this.allowed(own, type)) return false;
     const n = (BUILDINGS[type] || UNITS[type] || {}).needs;
     return !n || this.has(own, n);
   }
@@ -173,10 +214,11 @@ export class Sim {
     this.emit('place', b);
     return b;
   }
-  upCost(own, up) { const l = this.s.players[own][up] + 1; return { amber: UPGRADES[up].amber * l, wood: UPGRADES[up].wood * l }; }
+  upCost(own, up) { const l = this.s.players[own][up] + 1; return { amber: UPGRADES[up].amber * l, steel: UPGRADES[up].steel * l }; }
   train(b, type) {
     if (b.prog < 1 || b.q.length >= 5) return 'full';
     if (UPGRADES[type]) {
+      if (!this.allowed(b.own, type)) return 'needs';
       const p = this.s.players[b.own];
       if (p[type] >= UPGRADES[type].max || b.q.includes(type)) return 'max';
       const c = this.upCost(b.own, type);
@@ -198,7 +240,7 @@ export class Sim {
     if (!i) b.qt = 0;
   }
   demolish(b) {
-    if (b.prog < 1) { const d = BUILDINGS[b.type]; this.pay(b.own, { amber: Math.floor(d.amber * 0.75), wood: Math.floor(d.wood * 0.75) }, 1); }
+    if (b.prog < 1) { const d = BUILDINGS[b.type]; this.pay(b.own, Object.fromEntries(RES.map(k => [k, Math.floor((d[k] || 0) * 0.75)])), 1); }
     this.kill(b, null);
   }
 
@@ -259,13 +301,27 @@ export class Sim {
     this.stepProj();
     if (s.tick % 5 === 0) { this.recount(); this.updateVis(); }
     if (s.tick % 20 === 0 && s.over === null) {
-      for (const o of [0, 1]) if (!s.ents.some(e => e.k === 'b' && e.own === o)) { s.over = 1 - o; this.events.push({ type: 'over', win: 1 - o }); break; }
+      if (s.level) this.stepLevel();
+      else for (const o of [0, 1]) if (!s.ents.some(e => e.k === 'b' && e.own === o)) { s.over = 1 - o; this.events.push({ type: 'over', win: 1 - o }); break; }
     }
   }
 
   stepBuilding(b) {
     const d = BUILDINGS[b.type], p = this.s.players[b.own];
     if (b.prog < 1) return;
+    if (d.gives && !b.off) {
+      b.mk = (b.mk || 0) + DT;
+      if (b.mk >= d.every) {
+        // la fundición no toca los últimos 80 de oro y madera, para no dejarte sin nada
+        const ok = !d.uses || RES.every(k => !d.uses[k] || p[k] >= d.uses[k] + 80) && p.steel < d.stock;
+        if (ok) {
+          b.mk = 0;
+          if (d.uses) this.pay(b.own, d.uses);
+          this.pay(b.own, d.gives, 1);
+          for (const k in d.gives) { p.stats[k] += d.gives[k]; this.emit('make', b, { r: k, n: d.gives[k] }); }
+        } else b.mk = d.every;
+      }
+    }
     if (b.q.length) {
       const t = b.q[0], up = UPGRADES[t], time = up ? up.time : UNITS[t].time;
       b.qt = Math.min(time, b.qt + DT);
@@ -303,7 +359,7 @@ export class Sim {
     const d = UNITS[u.type], p = this.s.players[u.own], s = this.s, o = u.o;
     u.px = u.x; u.py = u.y; u.mv = 0;
     if (u.cd > 0) u.cd -= DT;
-    if (p.f === 'nacar' && u.hp < u.max && s.tick - Math.max(u.hitT, u.atkT) > 4 * TPS && s.tick % 10 === 0) u.hp = Math.min(u.max, u.hp + 2);
+    if (p.f === 'humanos' && u.hp < u.max && s.tick - Math.max(u.hitT, u.atkT) > 4 * TPS && s.tick % 10 === 0) u.hp = Math.min(u.max, u.hp + 2);
     const scan = (s.tick + u.id) % 8 === 0;
     switch (o.t) {
       case 'idle':
@@ -415,7 +471,7 @@ export class Sim {
     const arm = e.k === 'u' ? UNITS[e.type].arm + (e.type === 'worker' ? 0 : p.arm) : BUILDINGS[e.type].arm;
     e.hp -= Math.max(1, dmg - arm);
     e.hitT = s.tick;
-    if (s.players[src.own].f === 'cendra' && e.k === 'u') e.burn = 2;
+    if (s.players[src.own].f === 'orcos' && e.k === 'u') e.burn = 2;
     this.emit('hit', e, { f: s.players[src.own].f });
     if (e.hp <= 0) return this.kill(e, src.own);
     if (e.k === 'u' && e.type !== 'worker' && e.o.t === 'idle' && src.id) this.order(e, { t: 'attack', id: src.id, auto: { t: 'move', x: e.x, y: e.y }, ox: e.x, oy: e.y });
@@ -435,7 +491,8 @@ export class Sim {
       if (!b) return;
       o.drop = b.id;
       if (this.gap(u.x, u.y, b) < REACH) {
-        p[u.carry.r] += u.carry.n; p.stats[u.carry.r] += u.carry.n;
+        const n = u.carry.n + (u.carry.r === 'wood' ? Math.round(u.carry.n * (BUILDINGS[b.type].bonus || 0)) : 0);
+        p[u.carry.r] += n; p.stats[u.carry.r] += n;
         this.emit('drop', u, { r: u.carry.r });
         u.carry = null; o.ph = 'go'; o.drop = null; u.path = null; u.fails = 0;
       } else if (this.travel(u, { x0: b.tx, y0: b.ty, x1: b.tx + b.size, y1: b.ty + b.size, r: 1 })) { u.path = null; o.drop = null; }

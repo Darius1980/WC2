@@ -1,11 +1,15 @@
-# Brasa y Marea
+# Ceniza y Corona
 
-Juego de estrategia en tiempo real, original, pensado para jugarse en el navegador del móvil. Eliges bando, extraes ámbar, talas, construyes tu base, entrenas tropas y destruyes la base rival.
+Juego de estrategia en tiempo real, original, pensado para jugarse en el navegador del móvil. Humanos contra orcos en una campaña de doce niveles.
 
-- **Corte de Nácar**: pueblo de caparazón. Sus tropas se curan solas al dejar de luchar.
-- **Hornos de Cendra**: vasijas de barro con una brasa dentro. Sus golpes siguen quemando.
+- **Humanos, Reino de Valdoro**: sus tropas se curan al dejar de luchar.
+- **Orcos, Clanes de Ceniza**: untan sus armas en brea y el enemigo sigue ardiendo.
 
-El mundo, los nombres, los modelos, los mapas, el sonido y la música son propios y se generan por código.
+**Economía:** el oro y la madera se recogen. Granjas y corrales producen comida, serrerías y tajos hacen rendir más la madera, y las fundiciones convierten oro y madera en acero.
+
+**Campaña:** los primeros niveles enseñan y cada uno abre algo nuevo. Los mapas se generan distintos en cada intento.
+
+El mundo, los nombres, los modelos, los mapas y la música son propios y se generan por código. Las frases las lee la voz en español del dispositivo.
 
 ## Jugar en local
 
@@ -29,13 +33,15 @@ No hay compilación ni dependencias que instalar. [three.js](https://threejs.org
 | Archivo | Contenido |
 | --- | --- |
 | `src/data.js` | Costes, vida, daño, nombres y textos: lo primero que tocar para equilibrar |
+| `src/levels.js` | Los niveles de la campaña y sus objetivos |
 | `src/sim.js`, `src/path.js`, `src/map.js` | Reglas, caminos y mapas, sin gráficos |
 | `src/ai.js` | Rival automático y niveles |
 | `src/models.js`, `src/render.js` | Modelos 3D y dibujo |
 | `src/main.js`, `src/input.js` | Interfaz, partida guardada y controles |
-| `src/audio.js` | Efectos y música |
+| `src/audio.js`, `src/voices.js` | Efectos, música y frases de cada bando |
 
 ## Pruebas
 
     npm test                                   # 2 partidas completas por mapa, máquina contra máquina
-    node test/partidas.mjs 10 normal normal vado
+    node test/partidas.mjs 10 normal normal vado   # equilibrio entre bandos
+    node test/niveles.mjs 4                        # ¿se pueden ganar todos los niveles?

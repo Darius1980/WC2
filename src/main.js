@@ -1,25 +1,29 @@
 // Une simulación, dibujo, sonido e interfaz.
-import { N, DT, TPS, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER, UPGRADES, NAMES, MAPS, LEVELS } from './data.js';
+import { N, DT, TPS, RES, RES_NAME, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER, UPGRADES, NAMES } from './data.js';
+import { LEVELS } from './levels.js';
 import { Sim, idx } from './sim.js';
 import { stepAI } from './ai.js';
 import { Renderer } from './render.js';
 import { Sound } from './audio.js';
+import { Voices } from './voices.js';
 import { Input } from './input.js';
 
 const $ = id => document.getElementById(id);
 const store = {
-  get(k) { try { return JSON.parse(localStorage.getItem('brasaymarea.' + k)); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem('brasaymarea.' + k, JSON.stringify(v)); } catch { /* sin almacenamiento: se juega igual */ } },
-  del(k) { try { localStorage.removeItem('brasaymarea.' + k); } catch { /* nada */ } },
+  get(k) { try { return JSON.parse(localStorage.getItem('cenizaycorona.' + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('cenizaycorona.' + k, JSON.stringify(v)); } catch { /* sin almacenamiento: se juega igual */ } },
+  del(k) { try { localStorage.removeItem('cenizaycorona.' + k); } catch { /* nada */ } },
 };
-const cfg = Object.assign({ f: 'nacar', map: 'vado', lv: 'facil', tips: true, sfx: true, music: true, speed: 1, gfx: 'auto' }, store.get('cfg'));
-const other = f => (f === 'nacar' ? 'cendra' : 'nacar');
+const cfg = Object.assign({ f: 'humanos', done: {}, tips: true, sfx: true, voice: true, music: true, speed: 1, gfx: 'auto' }, store.get('cfg'));
+if (!FACTIONS[cfg.f]) cfg.f = 'humanos';
+const other = f => (f === 'humanos' ? 'orcos' : 'humanos');
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
 
-const R = new Renderer($('game')), snd = new Sound();
-let img, sim, mode = 'menu', paused = false, sel = [], placing = null, onlyMove = false, tip = 0, alertT = -99, warT = -99, sig = '';
+const R = new Renderer($('game')), snd = new Sound(), voz = new Voices();
+let img, sim, mode = 'menu', paused = false, sel = [], placing = null, onlyMove = false, tip = 0, alertT = -99, warT = -99, sig = '', lvl = 0, pick0 = -1, goalH = '';
 
-const G = window.juego = {                                  // también útil para probar desde la consola
+const G = window.juego = {
+  voz,                                  // también útil para probar desde la consola
   get sim() { return sim; }, get R() { return R; }, get sel() { return sel; }, get mode() { return mode; },
   select, command, tapAt, startPlacing, movePlacing, get placing() { return placing; }, boxSelect, sameType,
   fast(sec) { for (let i = 0; i < sec * TPS; i++) { sim.step(); stepAI(sim); react(true); } },
@@ -27,44 +31,61 @@ const G = window.juego = {                                  // también útil pa
 
 // ---------- portada ----------
 function diorama() {
-  sim = Sim.create({ map: 'vado', seed: 4, players: [{ f: 'nacar' }, { f: 'cendra' }] });
+  sim = Sim.create({ map: 'vado', seed: 4, players: [{ f: 'humanos' }, { f: 'orcos' }] });
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (Math.hypot(x - 31.5, y - 31.5) < 12.5 && Math.hypot(x - 31.5, y - 31.5) > 0) { const d = Math.abs(x + y - 63) + Math.abs(x - y) * 0.2; if (d < 13) sim.s.wood[idx(x, y)] = 0; }
   const b = (o, t, x, y) => sim.addBuilding(o, t, x, y, true), u = (o, t, x, y, a) => { sim.addUnit(o, t, x, y).a = a; };
-  b(0, 'hq', 23, 34); b(0, 'tower', 28, 37); b(0, 'house', 22, 31); b(1, 'hq', 36, 24); b(1, 'tower', 33, 23); b(1, 'house', 40, 29);
+  b(0, 'hq', 23, 34); b(0, 'tower', 28, 37); b(0, 'house', 21, 38); b(1, 'hq', 36, 24); b(1, 'tower', 33, 23); b(1, 'house', 40, 28);
   for (let i = 0; i < 3; i++) { u(0, 'melee', 28.6 + i * 1.1, 32.4 + i * 1.1, 2.3); u(0, 'ranged', 27.4 + i * 1.1, 33.6 + i * 1.1, 2.3); u(1, 'melee', 32 + i * 1.1, 29 + i * 1.1, -0.9); u(1, 'ranged', 33.2 + i * 1.1, 27.9 + i * 1.1, -0.9); }
-  u(0, 'siege', 27, 32, 2.3); u(1, 'siege', 37.2, 31, -0.9); u(0, 'worker', 25, 39, 0.4); u(1, 'worker', 35, 28.6, -0.2);
+  u(0, 'siege', 26.8, 31.4, 2.3); u(1, 'siege', 37.6, 32, -0.9); u(0, 'rider', 31.6, 36.6, 2.3); u(1, 'rider', 31.6, 27.2, -0.9); u(0, 'worker', 25, 39, 0.4); u(1, 'worker', 35, 28.6, -0.2);
   R.load(sim, { fog: false });
 }
 function showMenu() {
   mode = 'menu'; paused = false; sel = []; endPlacing();
   $('hud').hidden = true; $('modal').hidden = true; $('menu').hidden = false;
-  $('resume').hidden = !store.get('save');
+  const sv = store.get('save'); $('resume').hidden = !(sv && sv.v === 3);
   diorama(); drawMenu();
 }
 function drawMenu() {
   const fs = $('factions'); fs.innerHTML = '';
   for (const [k, f] of Object.entries(FACTIONS)) {
-    const b = el('button', '', `<img alt="" src="${img[k + '.melee']}"><img alt="" src="${img[k + '.hq']}"><b>${f.name}</b><span>${f.trait}</span>`);
+    const b = el('button', '', `<img alt="" src="${img[k + '.melee']}"><img alt="" src="${img[k + '.hq']}"><b>${f.race}</b><span>${f.name}. ${f.trait}</span>`);
     b.style.setProperty('--d', f.dark); b.setAttribute('aria-pressed', cfg.f === k);
-    b.onclick = () => { cfg.f = k; snd.unlock(); snd.play('tap'); save(); drawMenu(); };
+    b.onclick = () => { cfg.f = k; pick0 = -1; unlock(); snd.play('tap'); save(); drawMenu(); };
     fs.append(b);
   }
-  for (const [id, data, key] of [['maps', MAPS, 'map'], ['levels', LEVELS, 'lv']]) {
-    $(id).innerHTML = '';
-    for (const [k, [n, d]] of Object.entries(data)) { const b = el('button', '', `<b>${n}</b><span>${d}</span>`); b.setAttribute('aria-pressed', cfg[key] === k); b.onclick = () => { cfg[key] = k; snd.unlock(); snd.play('tap'); save(); drawMenu(); }; $(id).append(b); }
-  }
+  const open = cfg.done[cfg.f] || 0, max = Math.min(open, LEVELS.length - 1);
+  if (pick0 > max || pick0 < 0) pick0 = max;
+  $('levels').innerHTML = '';
+  LEVELS.forEach((L, i) => {
+    const b = el('button', i < open ? 'done' : i > open ? 'lock' : '', i > open ? '<svg viewBox="0 0 24 24"><path d="M7 10V8a5 5 0 0110 0v2h2v11H5V10zm2.5 0h5V8a2.5 2.5 0 00-5 0z"/></svg>' : i + 1);
+    b.setAttribute('aria-pressed', i === pick0); b.setAttribute('aria-label', `Nivel ${i + 1}: ${L.name}${i > open ? ', bloqueado' : ''}`);
+    b.disabled = i > open;
+    b.onclick = () => { pick0 = i; unlock(); snd.play('tap'); drawMenu(); };
+    $('levels').append(b);
+  });
+  $('about').innerHTML = `<b>${pick0 + 1}. ${LEVELS[pick0].name}</b><span>${LEVELS[pick0].text}</span>`;
 }
+const unlock = () => { snd.unlock(); voz.unlock(); };
 const save = () => store.set('cfg', cfg);
 
 function start(loaded) {
-  sim = loaded || Sim.create({ map: cfg.map, seed: (Math.random() * 1e6) | 0, players: [{ f: cfg.f }, { f: other(cfg.f), ai: cfg.lv }] });
-  mode = 'play'; paused = false; sel = []; tip = 0; onlyMove = false; sig = ''; alertT = warT = -99; toastT = 0;
+  if (loaded) lvl = loaded.s.level.i;
+  const L = LEVELS[lvl];
+  sim = loaded || Sim.create({ map: L.map, seed: (Math.random() * 1e6) | 0, level: L, players: [{ f: cfg.f }, { f: other(cfg.f), ai: L.foe }] });
+  sim.s.level.i = lvl;
+  mode = 'play'; paused = false; sel = []; tip = 0; goalH = ''; onlyMove = false; sig = ''; alertT = warT = -99; toastT = 0;
   document.documentElement.style.setProperty('--me', FACTIONS[me().f].color);
   R.load(sim); mini.base = null;
   const hq = sim.mine(0, e => e.k === 'b')[0];
   R.look.x = hq ? hq.x : N / 2; R.look.z = hq ? hq.y + 3 : N / 2; R.look.d = R.w < R.h ? 25 : 22;
   $('menu').hidden = true; $('modal').hidden = true; $('hud').hidden = false;
   drawPanel(); layout();
+  if (!loaded) brief();
+}
+function brief() {
+  const L = LEVELS[lvl];
+  paused = true;
+  modal(`<p class="lv">Nivel ${lvl + 1} de ${LEVELS.length}</p><h2>${L.name}</h2><p>${L.text}</p><ul class="list">${L.goals.map(g => `<li>${goalText(g, sim.goal(g)).replace(/: \d+(\/\d+)?$/, '')}</li>`).join('')}</ul>`, [['Empezar', close]]);
 }
 const me = () => sim.s.players[0];
 
@@ -104,7 +125,7 @@ function command(t) {                                       // devuelve true si 
       R.ping(t.e.x, t.e.y, '#7dffb0');
     } else if (t.x !== undefined) { sim.move(us, t.x, t.y, !onlyMove); R.ping(t.x, t.y, onlyMove ? '#ffffff' : '#7dffb0'); }
     else return false;
-    snd.play('go');
+    snd.play('go'); say(us, t.e && t.e.own === 1 && us.some(u => u.type !== 'worker') ? 'ataca' : 'va');
     return true;
   }
   const b = sel[0];
@@ -119,17 +140,17 @@ function tapAt(sx, sy, forced) {
   if (placing) { const [x, y] = R.toGround(sx, sy); movePlacing(x, y); return; }
   const t = pick(sx, sy);
   if (forced) { command(t); return; }
-  if (t.e && t.e.own === 0 && t.e.k === 'u') { select([t.e]); snd.play('tap'); return; }
+  if (t.e && t.e.own === 0 && t.e.k === 'u') { select([t.e]); snd.play('tap'); say(sel, 'elige'); return; }
   if (command(t)) return;
   if (t.e) { select([t.e]); snd.play('tap'); } else if (!mineSel().length) select([]);
 }
 function onScreen(e) { const [x, y] = R.toScreen(e.x, e.y); return x > 0 && y > 0 && x < R.w && y < R.h - $('bottom').offsetHeight; }
-function sameType(sx, sy) { const t = pick(sx, sy); if (t.e && t.e.own === 0 && t.e.k === 'u') { select(sim.mine(0, e => e.k === 'u' && e.type === t.e.type && onScreen(e))); snd.play('tap'); return true; } return false; }
+function sameType(sx, sy) { const t = pick(sx, sy); if (t.e && t.e.own === 0 && t.e.k === 'u') { select(sim.mine(0, e => e.k === 'u' && e.type === t.e.type && onScreen(e))); say(sel, 'elige'); return true; } return false; }
 function boxSelect(x0, y0, x1, y1) {
   const [a, b, c, d] = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
   let l = sim.mine(0, e => { if (e.k !== 'u') return false; const [x, y] = R.toScreen(e.x, e.y, 0.4); return x > a && x < c && y > b && y < d; });
   if (l.some(e => e.type !== 'worker')) l = l.filter(e => e.type !== 'worker');       // si hay soldados, deja a los obreros en paz
-  if (l.length) { select(l); snd.play('tap'); }
+  if (l.length) { select(l); snd.play('tap'); say(l, 'elige'); }
   setBoxMode(false);
 }
 function setBoxMode(on) { input.boxMode = on; $('qBox').classList.toggle('on', on); if (on) toast('Arrastra el dedo para rodear a tus tropas'); }
@@ -162,8 +183,9 @@ function confirmPlacing() {
   if (sim.place(0, placing.type, placing.tx, placing.ty, ws)) { snd.play('place'); endPlacing(); }
   else { deny(sim.affords(0, BUILDINGS[placing.type]) ? 'Aquí no cabe' : lack(BUILDINGS[placing.type])); updateGhost(); }
 }
-const lack = c => { const p = me(), a = c.amber - p.amber, w = c.wood - p.wood; return 'Te falta ' + [a > 0 && `${Math.ceil(a)} de ámbar`, w > 0 && `${Math.ceil(w)} de madera`].filter(Boolean).join(' y '); };
+const lack = c => { const p = me(), l = RES.filter(k => (c[k] || 0) > p[k]); if (l.length) voz.say(me().f, 'falta_' + l[0]); return 'Te falta ' + l.map(k => `${Math.ceil(c[k] - p[k])} de ${RES_NAME[k]}`).join(' y '); };
 const deny = m => { toast(m, true); snd.play('no'); };
+const say = (l, k) => { const u = l.find(e => e.own === 0 && e.k === 'u'); if (u) voz.say(me().f, (u.type === 'worker' && !l.some(e => e.type !== 'worker') ? 'obrero_' : 'soldado_') + k); };
 
 // ---------- panel ----------
 const IC = {
@@ -171,13 +193,13 @@ const IC = {
   stop: '<svg viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M5 7h14l-1 14H6zM9 3h6l1 2h4v1H4V5h4z"/></svg>',
 };
-const cost = c => `<em>${c.amber ? `<u><img alt="ámbar" src="${img.amber}">${c.amber}</u>` : ''}${c.wood ? `<s><img alt="madera" src="${img.wood}">${c.wood}</s>` : ''}</em>`;
+const cost = c => `<em>${RES.filter(k => c[k]).map(k => `<u class="${me()[k] < c[k] ? 'no' : ''}"><img alt="${RES_NAME[k]}" src="${img[k]}">${c[k]}</u>`).join('')}</em>`;
 function drawPanel() {
   sel = sel.filter(e => !e.dead);
   if (R.sel.size !== sel.length) R.sel = new Set(sel.map(e => e.id));
   const p = me(), f = p.f, a = sel[0], nm = NAMES[f];
   const can = c => (sim.affords(0, c) ? 1 : 0);
-  const key = !a ? 'none' : [sel.map(e => e.id).join(), a.k, a.own, a.prog < 1, onlyMove, a.q && a.q.join(), BUILD_ORDER.map(t => can(BUILDINGS[t]) + '' + +sim.unlocked(0, t)).join(''), Object.values(UNITS).map(can).join(''), p.atk, p.arm, can(sim.upCost(0, 'atk')), can(sim.upCost(0, 'arm'))].join('|');
+  const key = !a ? 'none' : [sel.map(e => e.id).join(), a.k, a.own, a.prog < 1, onlyMove, a.q && a.q.join(), BUILD_ORDER.map(t => can(BUILDINGS[t]) + '' + +sim.unlocked(0, t)).join(''), Object.values(UNITS).map(can).join(''), p.atk, p.arm, a.off, can(sim.upCost(0, 'atk')), can(sim.upCost(0, 'arm'))].join('|');
   if (key !== sig) {
     sig = key;
     const info = $('info'), acts = $('acts'), sc = acts.scrollLeft;
@@ -187,26 +209,27 @@ function drawPanel() {
       info.append(el('div', '', '<b>Nada seleccionado</b><small>Toca una tropa o un edificio. Arrastra para moverte y pellizca para acercar.</small>'));
     } else {
       const own = a.own === 0, F = a.k === 'v' ? null : sim.s.players[a.own].f, one = sel.length === 1;
-      const T = a.k === 'v' ? ['Veta de ámbar', ''] : NAMES[F][a.type];
+      const T = a.k === 'v' ? ['Veta de oro', ''] : NAMES[F][a.type];
       const im = el('img'); im.alt = ''; im.src = a.k === 'v' ? img.vein : img[F + '.' + a.type];
       info.append(im, el('div', '', `<b>${one ? T[0] : sel.length + ' tropas'}</b><small></small>`));
       const x = el('button', 'x', '×'); x.setAttribute('aria-label', 'Quitar selección'); x.onclick = () => { select([]); drawPanel(); }; info.append(x);
       if (own && a.k === 'u') {
         const types = [...new Set(sel.map(e => e.type))];
         if (types.length > 1) for (const t of types) { const l = sel.filter(e => e.type === t); add(`<img alt="" src="${img[f + '.' + t]}"><span>${nm[t][0]}</span><i>${l.length}</i>`, () => select(l)); }
-        else if (a.type === 'worker') for (const t of BUILD_ORDER) add(`<img alt="" src="${img[f + '.' + t]}"><span>${nm[t][0]}</span>${cost(BUILDINGS[t])}`, () => startPlacing(t), sim.unlocked(0, t) && can(BUILDINGS[t]) ? '' : 'off').title = nm[t][1];
+        else if (a.type === 'worker') for (const t of BUILD_ORDER) if (sim.allowed(0, t)) add(`<img alt="" src="${img[f + '.' + t]}"><span>${nm[t][0]}</span>${cost(BUILDINGS[t])}`, () => startPlacing(t), sim.unlocked(0, t) && can(BUILDINGS[t]) ? '' : 'off').title = nm[t][1];
         if (sel.some(e => e.type !== 'worker')) add(`${IC.fight}<span>${onlyMove ? 'Solo moverse' : 'Avanzar y luchar'}</span>`, () => { onlyMove = !onlyMove; toast(onlyMove ? 'Irán sin pararse a luchar' : 'Lucharán con quien encuentren'); }, onlyMove ? '' : 'on');
         add(`${IC.stop}<span>Parar</span>`, () => sel.forEach(u => sim.order(u, { t: 'idle' })));
       } else if (own && a.k === 'b') {
         if (a.prog >= 1) {
-          for (const t of Object.keys(UNITS)) if (UNITS[t].from === a.type) add(`<img alt="" src="${img[f + '.' + t]}"><span>${nm[t][0]}</span>${cost(UNITS[t])}`, () => {
+          for (const t of Object.keys(UNITS)) if (UNITS[t].from === a.type && sim.allowed(0, t)) add(`<img alt="" src="${img[f + '.' + t]}"><span>${nm[t][0]}</span>${cost(UNITS[t])}`, () => {
             const r = sim.train(a, t);
             if (r) deny(r === 'cost' ? lack(UNITS[t]) : r === 'needs' ? `Antes necesitas: ${nm[UNITS[t].needs][0]}` : 'La cola está llena');
-            else { snd.play('tap'); if (p.pop >= p.cap) toast('No hay sitio: construye ' + nm.house[0], true); }
+            else { snd.play('tap'); if (p.pop >= p.cap) { toast('No hay sitio: construye ' + nm.house[0], true); voz.say(f, 'sitio'); } }
           }, can(UNITS[t]) && sim.unlocked(0, t) ? '' : 'off').title = nm[t][1];
-          if (a.type === 'forge') for (const t of ['atk', 'arm']) { const mx = p[t] >= UPGRADES[t].max, c = sim.upCost(0, t); add(`<img alt="" src="${img[f + (t === 'atk' ? '.melee' : '.hq')]}"><span>${nm[t][0]}</span><i>${p[t]}/${UPGRADES[t].max}</i>${mx ? '<em>Máximo</em>' : cost(c)}`, () => { const r = sim.train(a, t); if (r) deny(r === 'cost' ? lack(c) : r === 'max' ? 'Ya está en marcha o al máximo' : 'La cola está llena'); else snd.play('tap'); }, mx || !can(c) ? 'off' : '').title = nm[t][1]; }
+          if (a.type === 'forge') for (const t of ['atk', 'arm']) if (sim.allowed(0, t)) { const mx = p[t] >= UPGRADES[t].max, c = sim.upCost(0, t); add(`<img alt="" src="${img[f + (t === 'atk' ? '.melee' : '.hq')]}"><span>${nm[t][0]}</span><i>${p[t]}/${UPGRADES[t].max}</i>${mx ? '<em>Máximo</em>' : cost(c)}`, () => { const r = sim.train(a, t); if (r) deny(r === 'cost' ? lack(c) : r === 'max' ? 'Ya está en marcha o al máximo' : 'La cola está llena'); else snd.play('tap'); }, mx || !can(c) ? 'off' : '').title = nm[t][1]; }
           a.q.forEach((t, i) => add(`<img alt="" src="${img[f + '.' + (UPGRADES[t] ? 'forge' : t)]}"><span>${i ? 'En cola' : 'En marcha'}</span><em>Anular</em>${i ? '' : '<div class="bar"></div>'}`, () => sim.unqueue(a, i), 'q'));
         }
+        if (a.type === 'forge' && a.prog >= 1) add(`<img alt="" src="${img.steel}"><span>${a.off ? 'Fundición parada' : 'Fundiendo acero'}</span><em>${a.off ? 'Encender' : 'Parar'}</em>`, () => { a.off = !a.off; }, a.off ? '' : 'on');
         if (a.type !== 'hq' || sim.mine(0, e => e.type === 'hq').length > 1) add(`${IC.trash}<span>${a.prog < 1 ? 'Cancelar obra' : 'Derribar'}</span>`, () => ask(a.prog < 1 ? '¿Cancelar la obra?' : '¿Derribar el edificio?', a.prog < 1 ? 'Recuperas tres cuartas partes del coste.' : 'No se recuperan los recursos.', () => { if (!a.dead) sim.demolish(a); }));
       }
     }
@@ -217,9 +240,10 @@ function drawPanel() {
   if (a) {
     const sm = $('info').querySelector('small'), hp = `Vida ${Math.ceil(a.hp)}/${a.max}`;
     let t;
-    if (a.k === 'v') t = a.amt ? `Quedan ${a.amt} de ámbar` : 'Casi agotada: rinde muy poco';
+    if (a.k === 'v') t = a.amt ? `Quedan ${a.amt} de oro` : 'Casi agotada: rinde muy poco';
     else if (sel.length > 1) t = 'Toca el terreno, un enemigo o un recurso';
     else if (a.k === 'b' && a.prog < 1) t = `En obras: ${Math.floor(a.prog * 100)} %`;
+    else if (a.k === 'b' && a.own === 0 && BUILDINGS[a.type].gives) { const d = BUILDINGS[a.type]; t = `${hp}. Produce ${Object.entries(d.gives).map(([k, n]) => `${n} de ${RES_NAME[k]}`)} cada ${d.every} s` + (d.uses ? ` con ${d.uses.amber} de oro y ${d.uses.wood} de madera` : ''); }
     else if (a.k === 'b') t = `${hp}. ${NAMES[sim.s.players[a.own].f][a.type][1]}`;
     else { const q = sim.s.players[a.own]; t = `${hp}. Daño ${UNITS[a.type].dmg + (a.type === 'worker' ? 0 : q.atk * 2)}. ${NAMES[q.f][a.type][1]}`; }
     if (sm && sm.textContent !== t) sm.textContent = t;
@@ -230,7 +254,7 @@ function drawPanel() {
 let idleI = 0;
 function drawHud() {
   const p = me(), set = (id, v) => { if ($(id).textContent !== v) $(id).textContent = v; };
-  set('rA', '' + Math.floor(p.amber)); set('rW', '' + Math.floor(p.wood)); set('rP', `${p.pop}/${p.cap}`);
+  set('rA', '' + Math.floor(p.amber)); set('rW', '' + Math.floor(p.wood)); set('rF', '' + Math.floor(p.food)); set('rS', '' + Math.floor(p.steel)); set('rP', `${p.pop}/${p.cap}`);
   $('rP').parentNode.classList.toggle('low', p.pop >= p.cap);
   const us = sim.mine(0, e => e.k === 'u'), idle = us.filter(u => u.type === 'worker' && u.o.t === 'idle').length, army = us.filter(u => u.type !== 'worker').length;
   $('qIdle').lastElementChild.textContent = idle || ''; $('qArmy').lastElementChild.textContent = army || '';
@@ -238,20 +262,37 @@ function drawHud() {
 }
 
 // ---------- consejos ----------
-const TIPS = [
-  [n => `Pulsa «Ociosos» para elegir a un ${n.worker[0]} y luego toca la veta de ámbar.`, us => us.some(u => u.o.t === 'gather' && u.o.res === 'amber')],
-  [n => `Ahora manda a otro ${n.worker[0]} a talar: elígelo y toca un árbol.`, us => us.some(u => u.o.t === 'gather' && u.o.res === 'wood')],
-  [n => `Toca tu edificio principal (${n.hq[0]}) y saca más obreros.`, us => us.filter(u => u.type === 'worker').length >= 6],
-  [n => `Con un obrero elegido, construye: ${n.house[0]}. Da sitio para más tropas.`, () => sim.mine(0, e => e.type === 'house').length > 0],
-  [n => `Construye: ${n.barracks[0]}. De ahí salen tus soldados.`, () => sim.mine(0, e => e.type === 'barracks' && e.prog >= 1).length > 0],
-  [n => `Entrena al menos 6 soldados: mezcla ${n.melee[0]} y ${n.ranged[0]}.`, (us, a) => a >= 6],
-  [() => 'La base rival está arriba a la derecha. Pulsa «Tropas» y toca allí en el minimapa y en el terreno. Ganas al destruir todos sus edificios.', () => sim.s.ents.some(e => e.own === 1 && e.k === 'b' && e.seen)],
-];
+const nOf = t => sim.mine(0, e => e.k === 'b' && e.type === t).length;
+const TIPS = {
+  oro: [n => `Pulsa «Ociosos» para elegir a un ${n.worker[0]} y luego toca la veta de oro.`, us => us.some(u => u.o.t === 'gather' && u.o.res === 'amber')],
+  madera: [n => `Ahora manda a otro ${n.worker[0]} a talar: elígelo y toca un árbol.`, us => us.some(u => u.o.t === 'gather' && u.o.res === 'wood')],
+  obreros: [n => `Toca tu edificio principal (${n.hq[0]}) y saca más obreros.`, us => us.filter(u => u.type === 'worker').length >= 6],
+  casa: [n => `Con un obrero elegido, construye: ${n.house[0]}. Da comida y sitio para más tropas.`, () => nOf('house') > 0],
+  casa2: [n => `Construye otro edificio como este: ${n.house[0]}. Cuantos más tengas, más comida.`, () => nOf('house') > 1],
+  cuartel: [n => `Con un obrero elegido, construye: ${n.barracks[0]}. De ahí salen tus soldados.`, () => sim.has(0, 'barracks')],
+  soldados: [n => `Toca tu ${n.barracks[0]} y entrena soldados: mezcla ${n.melee[0]} y ${n.ranged[0]}.`, (us, a) => a >= 6],
+  torre: [n => `Construye junto a tu base: ${n.tower[0]}. Dispara sola a quien se acerque.`, () => nOf('tower') > 0],
+  fundicion: [n => `Construye: ${n.forge[0]}. Convierte oro y madera en acero.`, () => nOf('forge') > 0],
+  jinetes: [n => `Con acero ya puedes entrenar: ${n.rider[0]}. Es rápido y aguanta mucho.`, us => us.some(u => u.type === 'rider')],
+  ataca: [() => 'El enemigo está arriba a la derecha. Pulsa «Tropas», muévete con el minimapa y toca allí el terreno.', () => sim.s.ents.some(e => e.own === 1 && e.k === 'b' && e.seen)],
+};
+const goalText = (g, [a, b, left]) => {
+  const n = NAMES[me().f];
+  if (g.t === 'gather') return `Consigue ${b} de ${RES_NAME[g.res]}: ${a}`;
+  if (g.t === 'units') return `Ten ${b} de estas tropas, ${n[g.type][0]}: ${a}`;
+  if (g.t === 'built') return `Construye ${b > 1 ? b + ' veces ' : ''}${n[g.type][0]}: ${a}/${b}`;
+  if (g.t === 'last') { const s = b - a; return `Aguanta ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
+  return `Destruye los edificios enemigos: quedan ${left}`;
+};
 function drawTip(us, army) {
-  while (tip < TIPS.length && TIPS[tip][1](us, army)) tip++;
-  const on = cfg.tips && tip < TIPS.length && !placing;
-  $('tip').hidden = !on;
-  if (on) { const t = TIPS[tip][0](NAMES[me().f]), q = $('tip').firstElementChild; if (q.textContent !== t) q.textContent = t; }
+  const list = LEVELS[lvl].tips || [];
+  while (tip < list.length && TIPS[list[tip]][1](us, army)) tip++;
+  const on = cfg.tips && tip < list.length;
+  $('goals').hidden = $('tip').hidden = !!placing;
+  if (!on) $('tip').hidden = true;
+  else { const t = TIPS[list[tip]][0](NAMES[me().f]), q = $('tip').firstElementChild; if (q.textContent !== t) q.textContent = t; }
+  const h = sim.s.level.goals.map(g => { const v = sim.goal(g), ok = v[0] >= v[1]; return `<li class="${ok ? 'ok' : ''}">${goalText(g, v)}</li>`; }).join('');
+  if (h !== goalH) $('goals').innerHTML = goalH = h;
 }
 let toastT = 0;
 function toast(m, bad) { const t = $('toast'); t.textContent = m; t.className = 'on' + (bad ? ' bad' : ''); toastT = performance.now() + 2600; }
@@ -291,13 +332,14 @@ function react(quiet) {
   for (const e of sim.events) {
     if (e.type === 'over') { if (mode === 'play') finish(e.win === 0); continue; }
     if (e.type === 'tree') R.fellTree(e.tile);
+    if (e.type === 'wave' && !quiet) { toast('Se acerca un ataque enemigo', true); snd.play('alert'); voz.say(me().f, 'ataque'); }
     if (quiet) continue;
     const x = e.x ?? (e.tile % N), y = e.y ?? (e.tile / N) | 0, vis = e.own === 0 || sim.s.vis[idx(Math.max(0, Math.min(N - 1, x | 0)), Math.max(0, Math.min(N - 1, y | 0)))] === 2;
-    if (e.type === 'built' && e.own === 0) { toast(`${NAMES[me().f][e.u][0]}: obra terminada`); snd.play('built'); const b = sim.get(e.id); if (b) b.t1 = clock; }
-    if (e.type === 'upgrade' && e.own === 0) { toast(`${NAMES[me().f][e.up][0]}: mejora lista`); snd.play('built'); }
-    if (e.type === 'dry' && vis) toast('Una veta de ámbar está casi agotada: busca otra');
-    if (e.type === 'spawn' && e.own === 0) snd.play('spawn');
-    if (e.type === 'hit' && e.own === 0 && t - alertT > 14 && !onScreen(e)) { alertT = t; mini.al = [x, y]; toast(e.k === 'b' ? '¡Atacan tu base!' : '¡Atacan a tus tropas!', true); snd.play('alert'); }
+    if (e.type === 'built' && e.own === 0) { toast(`${NAMES[me().f][e.u][0]}: trabajo finalizado`); snd.play('built'); voz.say(me().f, 'hecho'); const b = sim.get(e.id); if (b) b.t1 = clock; }
+    if (e.type === 'upgrade' && e.own === 0) { toast(`${NAMES[me().f][e.up][0]}: mejora lista`); snd.play('built'); voz.say(me().f, 'mejora'); }
+    if (e.type === 'dry' && vis) { voz.say(me().f, 'veta'); toast('Una veta de oro está casi agotada: busca otra'); }
+    if (e.type === 'spawn' && e.own === 0) { snd.play('spawn'); if (e.u !== 'worker') voz.say(me().f, 'lista', 12); }
+    if (e.type === 'hit' && e.own === 0 && t - alertT > 14 && !onScreen(e)) { alertT = t; mini.al = [x, y]; toast(e.k === 'b' ? '¡Atacan tu base!' : '¡Atacan a tus tropas!', true); snd.play('alert'); voz.say(me().f, 'ataque'); }
     if (e.type === 'hit' && vis) warT = t;
     if (!vis) continue;
     const d = Math.hypot(x - R.look.x, y - R.look.z), v = Math.max(0, 1 - d / (R.look.d * 0.9));
@@ -305,10 +347,11 @@ function react(quiet) {
     const h = R.height(x, y);
     switch (e.type) {
       case 'work': if (e.r === 'wood') { snd.play('chop', v * 0.7); R.burst(e.tx, e.ty, h + 0.5, 4, ['#c08a52', '#8a5a36', '#5b9a4e'], 1.3, 0.055); } else if (e.r === 'amber') { snd.play('mine', v * 0.7); R.burst((x + e.tx) / 2, (y + e.ty) / 2, h + 0.5, 4, ['#ffb52e', '#ffe07a', '#8f8c86'], 1.3, 0.055); } else { snd.play('hammer', v * 0.7); R.burst(x, y, h + 0.5, 2, ['#d9c9b0', '#a5805c'], 1, 0.05); } break;
-      case 'hit': snd.play('hit', v); R.burst(x, y, h + 0.6, 4, e.f === 'cendra' ? ['#ff9a2b', '#ffd15a'] : ['#a8fff4', '#ffffff'], 1.8, 0.055); break;
+      case 'hit': snd.play('hit', v); R.burst(x, y, h + 0.6, 4, e.f === 'orcos' ? ['#ff9a2b', '#ffd15a'] : ['#fff3cf', '#c9d2d8'], 1.8, 0.055); break;
+      case 'make': if (e.own === 0) R.burst(x, y, h + 1.3, 5, e.r === 'food' ? ['#e3bb52', '#f3d69a'] : ['#dfe8ee', '#ff9a2b'], 0.7, 0.07, 2.4); break;
       case 'shoot': snd.play('shoot', v); break;
-      case 'boom': snd.play('boom', v); R.shake = Math.max(R.shake || 0, 0.18 * v); R.burst(x, y, 0.4, 16, e.f === 'cendra' ? ['#ff9a2b', '#ffd15a', '#5a4a42'] : ['#a8fff4', '#39c9c4', '#f4ece4'], 3, 0.12, 3); break;
-      case 'die': { const big = e.k === 'b'; snd.play(big ? 'boom' : 'fall', v); if (big) R.shake = 0.35 * v; R.burst(x, y, h + (big ? 1 : 0.5), big ? 46 : 12, e.f === 'cendra' ? ['#cf6237', '#9c3d22', '#ff9a2b', '#f0d7a4'] : ['#f4ece4', '#22b0a6', '#f47a6c'], big ? 3.6 : 2, big ? 0.17 : 0.1, big ? 4 : 2.6, 6, big ? 1.3 : 0.8); break; }
+      case 'boom': snd.play('boom', v); R.shake = Math.max(R.shake || 0, 0.18 * v); R.burst(x, y, 0.4, 16, e.f === 'orcos' ? ['#ff9a2b', '#ffd15a', '#5a4a42'] : ['#a9a294', '#d8cbb0', '#7a5031'], 3, 0.12, 3); break;
+      case 'die': { const big = e.k === 'b'; snd.play(big ? 'boom' : 'fall', v); if (big) R.shake = 0.35 * v; R.burst(x, y, h + (big ? 1 : 0.5), big ? 46 : 12, e.f === 'orcos' ? ['#c39458', '#efe3c4', '#23a596', '#7d8fa3'] : ['#e6dcc6', '#8e2440', '#a9a294', '#e2b23c'], big ? 3.6 : 2, big ? 0.17 : 0.1, big ? 4 : 2.6, 6, big ? 1.3 : 0.8); break; }
       case 'tree': snd.play('fall', v * 0.6); break;
     }
   }
@@ -331,6 +374,7 @@ function pauseMenu() {
   modal('<h2>Pausa</h2>', [
     [oo('×' + cfg.speed, 'Velocidad'), () => { cfg.speed = cfg.speed === 1 ? 1.5 : cfg.speed === 1.5 ? 2 : 1; again(); }, 'opt'],
     [oo(sn(cfg.sfx), 'Efectos'), () => { cfg.sfx = snd.sfx = !cfg.sfx; again(); }, 'opt'],
+    [oo(sn(cfg.voice), 'Voces'), () => { cfg.voice = voz.on = !cfg.voice; again(); }, 'opt'],
     [oo(sn(cfg.music), 'Música'), () => { cfg.music = snd.music = !cfg.music; again(); }, 'opt'],
     [oo(sn(cfg.tips), 'Consejos'), () => { cfg.tips = !cfg.tips; again(); }, 'opt'],
     [oo(G3[cfg.gfx], 'Gráficos'), () => { cfg.gfx = cfg.gfx === 'auto' ? 'alto' : cfg.gfx === 'alto' ? 'bajo' : 'auto'; R.setQuality(cfg.gfx === 'bajo' ? 0.6 : 1); again(); }, 'opt'],
@@ -338,25 +382,30 @@ function pauseMenu() {
   ]);
 }
 function finish(win) {
-  mode = 'end'; store.del('save'); endPlacing(); snd.play(win ? 'win' : 'lose'); R.u.uFogOn.value = win ? 1 : 0;
-  const [a, b] = sim.s.players, m = Math.floor(sim.s.tick / TPS / 60), row = (l, k) => `<dt>${l}</dt><dd>${a.stats[k]}</dd><dd>${b.stats[k]}</dd>`;
-  setTimeout(() => modal(`<h2>${win ? 'Victoria' : 'Derrota'}</h2><p>${win ? 'El valle es tuyo.' : 'Tu base ha caído.'} La partida ha durado ${m} min.</p><dl><dt></dt><dd>Tú</dd><dd>Rival</dd>${row('Tropas entrenadas', 'trained')}${row('Bajas causadas', 'kills')}${row('Ámbar extraído', 'amber')}${row('Madera talada', 'wood')}</dl>`,
-    [['Jugar otra vez', () => start()], ['Volver al inicio', showMenu, 'big alt']]), 1400);
+  mode = 'end'; store.del('save'); endPlacing(); snd.play(win ? 'win' : 'lose'); voz.say(me().f, win ? 'victoria' : 'derrota', 0, true); R.u.uFogOn.value = win ? 1 : 0;
+  const f = me().f, first = win && (cfg.done[f] || 0) <= lvl, end = lvl === LEVELS.length - 1;
+  if (first) { cfg.done[f] = lvl + 1; save(); }
+  pick0 = -1;
+  const [a, b] = sim.s.players, m = Math.max(1, Math.round(sim.s.tick / TPS / 60)), row = (l, k) => `<dt>${l}</dt><dd>${a.stats[k]}</dd><dd>${b.stats[k]}</dd>`;
+  const table = LEVELS[lvl].foe ? `<dl><dt></dt><dd>Tú</dd><dd>Rival</dd>${row('Tropas entrenadas', 'trained')}${row('Bajas causadas', 'kills')}${row('Oro extraído', 'amber')}${row('Madera talada', 'wood')}${row('Comida producida', 'food')}${row('Acero fundido', 'steel')}</dl>` : '';
+  const text = !win ? 'Tu base ha caído. Prueba otra vez: el mapa será distinto.' : end ? `Has completado la campaña. ¿Te atreves con los ${FACTIONS[other(f)].race.toLowerCase()}?` : `Nivel ${lvl + 1} superado en ${m} min.`;
+  setTimeout(() => modal(`<h2>${win ? 'Victoria' : 'Derrota'}</h2><p>${text}</p>${table}`, [
+    ...(win ? (end ? [] : [['Siguiente nivel', () => { lvl++; start(); }]]) : [['Reintentar', () => start()]]), ['Volver al inicio', showMenu, 'big alt']]), 1400);
 }
 function autosave() { if (mode === 'play' && sim.s.over === null) store.set('save', sim.s); }
 
 // ---------- arranque y bucle ----------
-const input = new Input($('game'), $('box'), R, G, { active: () => mode === 'play' && !paused, unlock: () => snd.unlock(), endBox: () => setBoxMode(false) });
+const input = new Input($('game'), $('box'), R, G, { active: () => mode === 'play' && !paused, unlock: () => unlock(), endBox: () => setBoxMode(false) });
 function layout() { document.documentElement.style.setProperty('--bh', $('bottom').offsetHeight + 'px'); }
 addEventListener('resize', () => { R.resize(innerWidth, innerHeight); layout(); });
-$('play').onclick = () => { snd.unlock(); store.del('save'); start(); };
-$('resume').onclick = () => { snd.unlock(); try { start(Sim.load(store.get('save'))); } catch (e) { console.error(e); store.del('save'); showMenu(); } };
+$('play').onclick = () => { unlock(); store.del('save'); lvl = pick0; start(); };
+$('resume').onclick = () => { unlock(); try { start(Sim.load(store.get('save'))); } catch (e) { console.error(e); store.del('save'); showMenu(); } };
 $('pause').onclick = pauseMenu;
 $('pYes').onclick = confirmPlacing; $('pNo').onclick = endPlacing;
 $('tip').lastElementChild.onclick = () => { cfg.tips = false; save(); toast('Puedes volver a activarlos en Pausa'); };
 $('qBase').onclick = () => { const h = sim.mine(0, e => e.type === 'hq')[0] || sim.mine(0, e => e.k === 'b')[0]; if (h) select([h], true); snd.play('tap'); };
-$('qArmy').onclick = () => { const l = sim.mine(0, e => e.k === 'u' && e.type !== 'worker'); if (l.length) { select(l); snd.play('tap'); } else toast('Aún no tienes soldados'); };
-$('qIdle').onclick = () => { const l = sim.mine(0, e => e.type === 'worker' && e.o.t === 'idle'); if (l.length) { select([l[idleI++ % l.length]], true); snd.play('tap'); } else toast('Todos los obreros están trabajando'); };
+$('qArmy').onclick = () => { const l = sim.mine(0, e => e.k === 'u' && e.type !== 'worker'); if (l.length) { select(l); snd.play('tap'); say(l, 'elige'); } else toast('Aún no tienes soldados'); };
+$('qIdle').onclick = () => { const l = sim.mine(0, e => e.type === 'worker' && e.o.t === 'idle'); if (l.length) { select([l[idleI++ % l.length]], true); snd.play('tap'); say(sel, 'elige'); } else toast('Todos los obreros están trabajando'); };
 $('qBox').onclick = () => setBoxMode(!input.boxMode);
 addEventListener('keydown', e => { if (e.key === 'Escape') { if (placing) endPlacing(); else if (mode === 'play') paused ? close() : pauseMenu(); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { autosave(); snd.pause(true); if (mode === 'play' && !paused) pauseMenu(); } else snd.pause(false); });
@@ -387,12 +436,12 @@ function loop(now) {
   if (cfg.gfx === 'auto' && !paused && raw < 0.5) { slow += raw; if (++frames === 90) { if (slow / 90 > 0.03 && R.quality > 0.55) R.setQuality(R.quality - 0.2); slow = frames = 0; } }
 }
 function boot(data) {
-  try { img = R.portraits(); } catch (e) { $('load').innerHTML = '<b>Brasa y Marea</b><span>Este navegador no puede mostrar gráficos 3D. Prueba con Chrome o Safari actualizados.</span>'; throw e; }
-  $('iA').src = img.amber; $('iW').src = img.wood;
+  try { img = R.portraits(); } catch (e) { $('load').innerHTML = '<b>Ceniza y Corona</b><span>Este navegador no puede mostrar gráficos 3D. Prueba con Chrome o Safari actualizados.</span>'; throw e; }
+  $('iA').src = img.amber; $('iW').src = img.wood; $('iF').src = img.food; $('iS').src = img.steel;
   R.quality = cfg.gfx === 'bajo' ? 0.6 : 1;
   R.resize(innerWidth, innerHeight);
-  snd.sfx = cfg.sfx; snd.music = cfg.music;
-  if (data && data.save) start(Sim.load(data.save)); else showMenu();
+  snd.sfx = cfg.sfx; snd.music = cfg.music; voz.on = cfg.voice;
+  if (data && data.save && data.save.v === 3) start(Sim.load(data.save)); else showMenu();
   $('load').remove();
   requestAnimationFrame(t => { last = t; loop(t); });
 }
