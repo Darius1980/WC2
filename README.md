@@ -52,3 +52,4 @@ No hay compilación ni dependencias que instalar. [three.js](https://threejs.org
 - Cada personaje guarda hasta 5 trabajos pendientes (`give`, `next` y `drop` en `src/sim.js`). Las obras, y talar o sacar oro mientras construye, se encolan solas; lo demás, con «Encolar» o la tecla Mayús.
 - Edificios de tres niveles (`LEVELUP`) y herramientas de los obreros (`UPGRADES`), ajustables en `src/data.js`.
 - `node test/cola.mjs` comprueba ambas cosas.
+- Los edificios solo cierran el paso con sus muros (`setSolid` y `wall` en `src/sim.js`): queda media casilla libre alrededor y los huertos y corrales se pisan. `node test/paso.mjs` comprueba que nadie se queda encerrado.

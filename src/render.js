@@ -321,7 +321,7 @@ export class Renderer {
         const h = this.height(e.x, e.y), g = e.prog < 1 ? 0.15 + e.prog * 0.85 : 1, t1 = this.pops.get(e.id), pop = t1 === undefined ? 1 : Math.max(0, Math.min(1, (time - t1) / 0.35));
         const bounce = pop < 1 ? 1 + Math.sin(pop * Math.PI) * 0.08 : 1;
         const lv = e.lv || 0;
-        trs(M, e.x, h, e.y, 0, bounce * (1 + lv * 0.04), g * bounce * (1 + lv * 0.09)); COL.set('#fff');
+        trs(M, e.x, h, e.y, 0, bounce * (1 + lv * 0.04) * (e.type === 'house' ? 1 : f === 'orcos' && e.type === 'barracks' ? 0.86 : 0.93), g * bounce * (1 + lv * 0.09)); COL.set('#fff');
         const m = this.blds[f][e.type]; put(m, M); if (tick - e.hitT < 2) m.setColorAt(m.count - 1, COL.setRGB(1.7, 1.6, 1.5));
         if (e.prog < 1) { trs(M, e.x, h, e.y, 0, e.size * 0.95, 0.7 + e.size * 0.28); put(this.scaf, M); }
         for (let i = 0; i < lv; i++) { trs(M2, e.x + (i ? 0.5 : -0.5) * e.size * 0.98, h, e.y + e.size * 0.5, 0, 1.3 + e.size * 0.16); put(this.flags, M2, FACTIONS[f].color); }      // un estandarte por mejora
@@ -341,7 +341,9 @@ export class Renderer {
       // unidad
       if (on && !e.own && e.todo) for (const o of e.todo) { const q = sim.spot(o); if (q) { trs(M, q[0], this.height(q[0], q[1]), q[1], 0, 1); put(this.flags, M); } }   // banderas en lo que tiene pendiente
       if (fogged && e.own && s.vis[idx(Math.floor(e.x), Math.floor(e.y))] !== 2) continue;
-      const x = e.px + (e.x - e.px) * alpha, y = e.py + (e.y - e.py) * alpha, h = Math.max(-0.28, this.height(x, y));
+      const x = e.px + (e.x - e.px) * alpha, y = e.py + (e.y - e.py) * alpha, on0 = sim.occ[idx(Math.floor(x), Math.floor(y))] ? 0.09 : 0;
+      e.up = (e.up || 0) + (on0 - (e.up || 0)) * Math.min(1, dt * 10);       // sube al piso del edificio que pisa
+      const h = Math.max(-0.28, this.height(x, y)) + e.up;
       if (e.va === undefined) { e.va = e.a; e.ph = e.id; e.gm = 0; }
       let da = e.a - e.va; da -= Math.round(da / 6.2832) * 6.2832; e.va += da * Math.min(1, dt * 12);
       e.gm += ((e.mv ? 1 : 0) - e.gm) * Math.min(1, dt * 12); e.ph += dt * (e.type === 'siege' ? 7 : 12) * (e.mv ? 1 : 0);

@@ -496,8 +496,24 @@ function autosave() { if (mode === 'play' && sim.s.over === null) store.set('sav
 const input = new Input($('game'), $('box'), R, G, { active: () => mode === 'play' && !paused, unlock: () => unlock(), endBox: () => setBoxMode(false) });
 function layout() { document.documentElement.style.setProperty('--bh', $('bottom').offsetHeight + 'px'); }
 addEventListener('resize', () => { R.resize(innerWidth, innerHeight); layout(); });
-$('play').onclick = () => { unlock(); store.del('save'); lvl = pick0; start(); };
-$('resume').onclick = () => { unlock(); try { start(Sim.load(store.get('save'))); } catch (e) { console.error(e); store.del('save'); showMenu(); } };
+// ---------- pantalla completa ----------
+// El navegador solo la permite tras una pulsación. Si se jugó así la última vez, vuelve a entrar al empezar.
+const D = document, fullNow = () => D.fullscreenElement || D.webkitFullscreenElement;
+async function goFull(quiet) {
+  const e = D.documentElement, ask = e.requestFullscreen || e.webkitRequestFullscreen;
+  try { if (!ask) throw 0; await ask.call(e, { navigationUI: 'hide' }); return true; } catch { if (!quiet) note(/iPhone|iPod/.test(navigator.userAgent) ? 'El iPhone no deja poner juegos web a pantalla completa. Prueba con el móvil en horizontal' : 'Aquí no se puede poner a pantalla completa. Abre el juego en su propia pestaña o prueba con F11'); return false; }
+}
+async function toggleFull() {
+  snd.play('tap');
+  if (fullNow()) { cfg.full = false; save(); await (D.exitFullscreen || D.webkitExitFullscreen).call(D); } else if (await goFull()) { cfg.full = true; save(); }
+}
+const note = m => (mode === 'play' ? toast(m, true) : modal(`<h2>Pantalla completa</h2><p>${m}.</p>`, [['Vale', () => { $('modal').hidden = true; }]]));
+for (const k of ['fullscreenchange', 'webkitfullscreenchange']) D.addEventListener(k, () => { D.documentElement.classList.toggle('isfull', !!fullNow()); for (const b of ['mFull', 'qFull']) $(b).setAttribute('aria-label', fullNow() ? 'Salir de pantalla completa' : 'Pantalla completa'); });
+$('mFull').onclick = $('qFull').onclick = toggleFull;
+const backFull = () => { if (cfg.full && !fullNow()) goFull(true); };
+
+$('play').onclick = () => { backFull(); unlock(); store.del('save'); lvl = pick0; start(); };
+$('resume').onclick = () => { backFull(); unlock(); try { start(Sim.load(store.get('save'))); } catch (e) { console.error(e); store.del('save'); showMenu(); } };
 $('pause').onclick = pauseMenu;
 $('pYes').onclick = confirmPlacing; $('pNo').onclick = endPlacing;
 $('tip').lastElementChild.onclick = () => { cfg.tips = false; save(); toast('Puedes volver a activarlos en Pausa'); };

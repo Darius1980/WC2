@@ -22,7 +22,7 @@ for (const map of only ? [only] : KINDS) for (let g = 0; g < games; g++) {
     if (sim.s.tick === 6000) sim = Sim.load(sim.save());       // guardar y cargar a mitad de partida
     if (sim.s.tick % 200 === 0) for (const e of sim.s.ents) {
       check(Number.isFinite(e.x) && Number.isFinite(e.y), 'posición no válida');
-      if (e.k === 'u') check(!sim.blocked(Math.floor(e.x), Math.floor(e.y)), `${e.type} metido en un obstáculo (${e.x.toFixed(1)}, ${e.y.toFixed(1)}) ${e.o.t}`);
+      if (e.k === 'u') check(!sim.wallAt(e.x, e.y), `${e.type} metido en un obstáculo (${e.x.toFixed(1)}, ${e.y.toFixed(1)}) ${e.o.t}`);
     }
     for (const p of sim.s.players) if (RES.some(k => !(p[k] >= 0))) check(false, 'recursos negativos');
   }

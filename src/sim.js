@@ -2,7 +2,7 @@
 // Todo lo que vive en `this.s` es JSON simple y sirve tal cual como partida guardada.
 import { N, DT, TPS, POP_MAX, UNITS, BUILDINGS, UPGRADES, TOOLS, LEVELUP, LEVEL_MAX, LEVEL_HP, RES } from './data.js';
 import { makeMap, idx, GRASS, SAND, WATER, ROCK } from './map.js';
-import { findPath, clearLine } from './path.js';
+import { findPath, clearLine, M } from './path.js';
 
 export const QUEUE = 5;                                     // trabajos pendientes por personaje, además del que está haciendo
 const DIG = { amber: 2.4, wood: 4 };  // segundos de faena por carga (múltiplos de 0,8: un golpe cada vez)
@@ -16,13 +16,21 @@ export class Sim {
     this.s = state;
     this.events = [];
     this.occ = new Int32Array(N * N);
+    this.solid = new Uint8Array(M * M);                    // medias casillas con muro
     this.byId = new Map();
     for (const e of state.ents) this.index(e);
+    // blocked: casilla ocupada, para construir. wall: media casilla por la que no se puede andar.
     this.blocked = (x, y) => {
       if (!inMap(x, y)) return true;
       const i = idx(x, y), t = this.s.terr[i];
       return t === WATER || t === ROCK || this.s.wood[i] > 0 || this.occ[i] !== 0;
     };
+    this.wall = (i, j) => {
+      if (i < 0 || j < 0 || i >= M || j >= M || this.solid[j * M + i]) return true;
+      const k = idx(i >> 1, j >> 1), t = this.s.terr[k];
+      return t === WATER || t === ROCK || this.s.wood[k] > 0;
+    };
+    this.wallAt = (x, y) => this.wall(Math.floor(x * 2), Math.floor(y * 2));
   }
 
   static create({ map = 'vado', seed = 1, players, level = null }) {
@@ -93,6 +101,12 @@ export class Sim {
   index(e) {
     this.byId.set(e.id, e);
     if (e.size) for (let j = 0; j < e.size; j++) for (let i = 0; i < e.size; i++) this.occ[idx(e.tx + i, e.ty + j)] = e.id;
+    if (e.size) this.setSolid(e, 1);
+  }
+  // De un edificio solo cierran el paso sus muros: queda libre media casilla alrededor y, en las granjas, todo el huerto.
+  setSolid(e, v) {
+    const s = e.size * 2, a = e.k === 'v' ? 0 : 1, b = e.k === 'v' ? s : e.type === 'house' ? 3 : s - 1;
+    for (let j = a; j < b; j++) for (let i = a; i < b; i++) this.solid[(e.ty * 2 + j) * M + e.tx * 2 + i] = v;
   }
   add(e) { e.id = this.s.nid++; this.s.ents.push(e); this.index(e); return e; }
   get(id) { return this.byId.get(id); }
@@ -105,12 +119,13 @@ export class Sim {
   addBuilding(own, type, tx, ty, done) {
     const d = BUILDINGS[type];
     const b = this.add({ k: 'b', type, own, tx, ty, size: d.size, x: tx + d.size / 2, y: ty + d.size / 2, hp: done ? d.hp : d.hp * 0.1, max: d.hp, prog: done ? 1 : 0, cd: 0, q: [], qt: 0, rally: null, hitT: -999, burn: 0, seen: own === 0 });
-    for (const u of this.s.ents) if (u.k === 'u' && this.blocked(Math.floor(u.x), Math.floor(u.y))) this.unstick(u);
+    for (const u of this.s.ents) if (u.k === 'u' && this.wallAt(u.x, u.y)) this.unstick(u);
     return b;
   }
   remove(e) {
     this.byId.delete(e.id);
     if (e.size) for (let j = 0; j < e.size; j++) for (let i = 0; i < e.size; i++) this.occ[idx(e.tx + i, e.ty + j)] = 0;
+    if (e.size) this.setSolid(e, 0);
     e.dead = true;
     this.s.ents.splice(this.s.ents.indexOf(e), 1);
   }
@@ -118,14 +133,14 @@ export class Sim {
     const f = this.freeNear(u.x, u.y);
     if (f) { u.x = f[0]; u.y = f[1]; u.path = null; }
   }
-  freeNear(x, y, max = 12) {
-    const X = Math.floor(x), Y = Math.floor(y);
+  freeNear(x, y, max = 24) {
+    const X = Math.floor(x * 2), Y = Math.floor(y * 2);
     for (let r = 0; r <= max; r++) {
       let best = null, bd = 1e9;
       for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
-        if (Math.max(Math.abs(i), Math.abs(j)) !== r || this.blocked(X + i, Y + j)) continue;
-        const d = Math.hypot(X + i + 0.5 - x, Y + j + 0.5 - y);
-        if (d < bd) { bd = d; best = [X + i + 0.5, Y + j + 0.5]; }
+        if (Math.max(Math.abs(i), Math.abs(j)) !== r || this.wall(X + i, Y + j)) continue;
+        const a = (X + i + 0.5) / 2, b = (Y + j + 0.5) / 2, d = Math.hypot(a - x, b - y);
+        if (d < bd) { bd = d; best = [a, b]; }
       }
       if (best) return best;
     }
@@ -206,12 +221,12 @@ export class Sim {
     return null;
   }
   spread(x, y, n) {
-    const c = this.blocked(Math.floor(x), Math.floor(y)) ? this.freeNear(x, y) || [x, y] : [x, y];
+    const c = this.wallAt(x, y) ? this.freeNear(x, y) || [x, y] : [x, y];
     const out = [];
     for (let i = 0; out.length < n && i < n * 6 + 20; i++) {
       const r = 0.62 * Math.sqrt(i), a = i * 2.39996;
       const X = c[0] + Math.cos(a) * r * 1.25, Y = c[1] + Math.sin(a) * r * 1.25;
-      if (!this.blocked(Math.floor(X), Math.floor(Y)) && (i === 0 || clearLine(this.blocked, c[0], c[1], X, Y))) out.push([X, Y]);
+      if (!this.wallAt(X, Y) && (i === 0 || clearLine(this.wall, c[0], c[1], X, Y))) out.push([X, Y]);
     }
     while (out.length < n) out.push(c);
     return out;
@@ -472,7 +487,7 @@ export class Sim {
     const d = UNITS[u.type], p = this.s.players[u.own], s = this.s, o = u.o;
     u.px = u.x; u.py = u.y; u.mv = 0;
     if (u.cd > 0) u.cd -= DT;
-    if (p.f === 'humanos' && u.hp < u.max && s.tick - Math.max(u.hitT, u.atkT) > 3 * TPS && s.tick % 10 === 0) u.hp = Math.min(u.max, u.hp + 2);
+    if (p.f === 'humanos' && u.hp < u.max && s.tick - Math.max(u.hitT, u.atkT) > 2 * TPS && s.tick % 10 === 0) u.hp = Math.min(u.max, u.hp + 2);
     const scan = (s.tick + u.id) % 8 === 0;
     switch (o.t) {
       case 'idle':
@@ -502,7 +517,7 @@ export class Sim {
   // Avanza por el camino. Devuelve true al terminar (haya llegado o no se pueda más).
   travel(u, goal, exact) {
     if (!u.path) {
-      const r = findPath(this.blocked, u.x, u.y, goal, exact);
+      const r = findPath(this.wall, u.x, u.y, goal, exact);
       u.path = r.pts; u.pi = 0; u.ok = r.ok; u.st = 0; u.sx = u.x; u.sy = u.y;
     }
     if (u.pi >= u.path.length) return true;
@@ -512,7 +527,7 @@ export class Sim {
       if (d < 0.02) { u.pi++; continue; }
       const m = Math.min(left, d), nx = u.x + (dx / d) * m, ny = u.y + (dy / d) * m;
       u.a = Math.atan2(dx, dy);
-      if (this.blocked(Math.floor(nx), Math.floor(ny))) { u.path = null; u.fails = (u.fails || 0) + 1; if (u.fails > 6) { u.fails = 0; return true; } break; }
+      if (this.wallAt(nx, ny)) { u.path = null; u.fails = (u.fails || 0) + 1; if (u.fails > 6) { u.fails = 0; return true; } break; }
       u.x = nx; u.y = ny; u.mv = 1; left -= m;
     }
     if (u.path && ++u.st >= 12) {                          // ¿atascado entre compañeros?
@@ -587,7 +602,7 @@ export class Sim {
     const arm = e.k === 'u' ? UNITS[e.type].arm + (e.type === 'worker' ? 0 : p.arm) : BUILDINGS[e.type].arm;
     e.hp -= Math.max(1, dmg - arm);
     e.hitT = s.tick;
-    if (s.players[src.own].f === 'orcos' && e.k === 'u') e.burn = 1.6;
+    if (s.players[src.own].f === 'orcos' && e.k === 'u') e.burn = 1.2;
     this.emit('hit', e, { f: s.players[src.own].f });
     if (e.hp <= 0) return this.kill(e, src.own);
     if (e.k === 'u' && e.type !== 'worker' && e.o.t === 'idle' && src.id) this.order(e, { t: 'attack', id: src.id, auto: { t: 'move', x: e.x, y: e.y }, ox: e.x, oy: e.y });
@@ -609,7 +624,7 @@ export class Sim {
       const L = S + 2 * d, n = Math.max(1, Math.floor(L / ELBOW)), a = t.tx - d, b = t.ty - d;
       for (let side = 0; side < 4; side++) for (let i = 0; i < n; i++) {
         const k = (L * i) / n, [x, y] = side === 0 ? [a + k, b] : side === 1 ? [a + L, b + k] : side === 2 ? [a + L - k, b + L] : [a, b + L - k];
-        if (this.blocked(Math.floor(x), Math.floor(y)) || (u.o.no || []).some(q => Math.hypot(q[0] - x, q[1] - y) < 0.1)) continue;
+        if (this.wallAt(x, y) || (u.o.no || []).some(q => Math.hypot(q[0] - x, q[1] - y) < 0.1)) continue;
         let near = 2.2;
         for (const q of busy) near = Math.min(near, Math.hypot(q[0] - x, q[1] - y));
         if (near >= ELBOW - 0.04) out.push([Math.hypot(x - u.x, y - u.y) - near * 1.1, x, y]);
@@ -770,8 +785,8 @@ export class Sim {
     }
   }
   nudge(u, dx, dy) {
-    if (!this.blocked(Math.floor(u.x + dx), Math.floor(u.y))) u.x += dx;
-    if (!this.blocked(Math.floor(u.x), Math.floor(u.y + dy))) u.y += dy;
+    if (!this.wallAt(u.x + dx, u.y)) u.x += dx;
+    if (!this.wallAt(u.x, u.y + dy)) u.y += dy;
   }
 
   updateVis() {
