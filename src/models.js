@@ -101,7 +101,7 @@ const tools = {
     build: [shaft(0.5, 0.036, C.dark), P(cyl(0.11, 0.11, 0.34, 8), C.slab, { p: [0, 0.34, 0.01], r: [Math.PI / 2, 0, 0] }), P(torus(0.112, 0.022, 6.3, 10), C.leather, { p: [0, 0.34, 0.01] })],
   },
 };
-const toolArms = (f, at, hand, tilt) => Object.entries(tools[f]).map(([tool, geo]) => ({ role: 'arm', tool, at, geo: merge(geo).rotateX(tilt).translate(...hand) }));
+const toolArms = (f, at, hand, tilt) => Object.entries(tools[f]).map(([tool, geo]) => ({ role: 'arm', tool, at, geo: merge(geo).scale(1.25, 1.25, 1.25).rotateX(tilt).translate(...hand) }));
 
 export const unitModels = {
   humanos: {
