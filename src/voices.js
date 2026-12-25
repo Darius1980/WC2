@@ -1,8 +1,13 @@
 // Frases de cada bando, grabadas con voces de España (assets/voces-<bando>.mp3).
 // Si la grabación no se puede cargar, las lee la voz de España del dispositivo.
 import { CLIPS } from './voices-data.js';
-// Provisional: la grabación humana de «¡Victoria!» no sonaba a España. Hasta tener la nueva, el soldado grita «¡Por Valdoro!».
-CLIPS.humanos.victoria = [CLIPS.humanos.soldado_ataca[0]];
+// Provisional: los avisos humanos se están regrabando con voz masculina. Mientras, se usan frases del
+// aldeano y del soldado, y los avisos sin equivalente callan (el texto en pantalla sigue saliendo).
+{
+  const h = CLIPS.humanos;
+  for (const k in h) if (!/^(obrero|soldado)_/.test(k)) delete h[k];
+  h.hecho = [h.obrero_va[2]]; h.lista = [h.soldado_elige[2]]; h.victoria = [h.soldado_ataca[0]];
+}
 
 const L = {
   humanos: {
@@ -53,16 +58,12 @@ export class Voices {
     return dur;
   }
   stop() { try { this.src?.stop(); } catch { /* ya había terminado */ } if (this.fail) this.syn?.cancel(); }
-  // Solo castellano de España: si el dispositivo no lo tiene, mejor callar que usar otro acento.
-  get spain() { return this.works ? this.syn.getVoices().filter(v => /^(es|spa)[-_](ES|ESP)\b/i.test(v.lang)) : []; }
-  pick(f) {
-    const list = this.spain;
-    const men = list.filter(v => MALE.test(v.name) && !/female/i.test(v.name)), rest = list.filter(v => !men.includes(v));
-    return f === 'orcos' ? men[0] || list[0] : men[1] || rest[0] || list[0];      // si hay dos voces, una para cada bando
-  }
+  // Solo voces masculinas y de España: si el dispositivo no las tiene, mejor callar.
+  get spain() { return this.works ? this.syn.getVoices().filter(v => /^(es|spa)[-_](ES|ESP)\b/i.test(v.lang) && MALE.test(v.name) && !/female/i.test(v.name)) : []; }
+  pick(f) { const men = this.spain; return f === 'orcos' ? men[0] : men[1] || men[0]; }      // si hay dos voces, una para cada bando
   // every: segundos mínimos entre dos frases de esta clase; force: corta la anterior
   say(f, key, every = 0, force) {
-    const list = L[f][key], now = performance.now() / 1000, rec = this.pcm?.[f];
+    const rec = this.pcm?.[f], list = rec ? CLIPS[f][key] : L[f][key], now = performance.now() / 1000;
     if (!rec) this.ready(f);
     if (!this.on || !list || !(rec || (this.fail?.[f] && this.spain.length)) || (every && now - (this.last[key] ?? -99) < every)) return;
     if (/_(va|ataca)$/.test(key) && /_elige/.test(this.said)) force = true;        // la orden corta el saludo
